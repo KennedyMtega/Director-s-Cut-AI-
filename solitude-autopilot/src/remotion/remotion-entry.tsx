@@ -9,7 +9,7 @@ const RemotionRoot: React.FC = () => {
     <C
       id="QuoteVideo"
       component={QuoteVideo}
-      durationInFrames={240}
+      durationInFrames={360}
       fps={30}
       width={1080}
       height={1920}
@@ -17,8 +17,9 @@ const RemotionRoot: React.FC = () => {
         hook: 'Kuna maumivu ambayo hayaonekani nje',
         body: 'Watu wanaona tabasamu lako\nlakini hawajui usiku wako unavyoonekana\nunabeba uzito ambao hata maneno hayawezi kueleza\nna bado unaamka na kutoa nguvu zako zote',
         watermark: '@solitude_script',
-        backgroundVideo: '',
         style: 'A',
+        background: '',
+        music: 'A1.mp3',
       }}
     />
   )

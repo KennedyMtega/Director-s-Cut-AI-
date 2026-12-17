@@ -5,21 +5,15 @@
 const path = require('path')
 const fs = require('fs')
 
-async function main() {
-  const paramsRaw = process.argv[2]
-  if (!paramsRaw) {
-    process.stderr.write('No params argument\n')
-    process.exit(1)
-  }
+const ROOT = path.join(__dirname, '..')
+const PUBLIC_DIR = path.join(ROOT, 'public')
 
-  let params
-  try {
-    params = JSON.parse(Buffer.from(paramsRaw, 'base64').toString('utf8'))
-  } catch (e) {
-    process.stderr.write('Invalid params: ' + e.message + '\n')
-    process.exit(1)
-  }
+function musicFor(style, seed) {
+  const files = fs.readdirSync(path.join(PUBLIC_DIR, 'music')).filter((f) => f.startsWith(style) && f.endsWith('.mp3')).sort()
+  return files.length ? files[seed % files.length] : ''
+}
 
+async function render(params) {
   const { bundle } = require('@remotion/bundler')
   const { renderMedia, selectComposition, ensureBrowser } = require('@remotion/renderer')
 
@@ -28,51 +22,56 @@ async function main() {
 
   process.stderr.write('[render-worker] Bundling composition…\n')
   const bundleLocation = await bundle({
-    entryPoint: path.join(__dirname, '..', 'src', 'remotion', 'remotion-entry.tsx'),
-    onProgress: (v) => {
-      if (v % 20 === 0) process.stderr.write(`[render-worker] Bundle ${v}%\n`)
-    },
+    entryPoint: path.join(ROOT, 'src', 'remotion', 'remotion-entry.tsx'),
+    publicDir: PUBLIC_DIR,
   })
 
-  process.stderr.write('[render-worker] Selecting composition…\n')
+  const seed = Number.isInteger(params.seed) ? params.seed : Math.floor(Math.random() * 1000)
   const inputProps = {
     hook: params.hook,
     body: params.body,
     watermark: params.watermark,
     style: params.style,
-    backgroundVideo: params.backgroundVideo ?? '',
+    background: params.background ?? '',
+    music: params.music ?? musicFor(params.style, seed),
   }
 
-  const composition = await selectComposition({
-    serveUrl: bundleLocation,
-    id: 'QuoteVideo',
-    inputProps,
-  })
+  const composition = await selectComposition({ serveUrl: bundleLocation, id: 'QuoteVideo', inputProps })
 
   process.stderr.write('[render-worker] Rendering video…\n')
+  let last = -1
   await renderMedia({
     composition,
     serveUrl: bundleLocation,
     codec: 'h264',
+    crf: 20,
+    concurrency: Number(process.env.RENDER_CONCURRENCY) || 1,
+    audioBitrate: '192k',
     outputLocation: params.outputPath,
     inputProps,
     onProgress: ({ progress }) => {
-      const pct = Math.round(progress * 100)
-      if (pct % 10 === 0) process.stderr.write(`[render-worker] Rendered ${pct}%\n`)
+      const pct = Math.floor(progress * 10) * 10
+      if (pct !== last) { last = pct; process.stderr.write(`[render-worker] Rendered ${pct}%\n`) }
     },
   })
 
-  if (!fs.existsSync(params.outputPath)) {
-    process.stderr.write('[render-worker] Output file missing\n')
-    process.exit(1)
-  }
-
-  // Output the path on stdout so the caller can read it
-  process.stdout.write(params.outputPath + '\n')
-  process.stderr.write('[render-worker] Done!\n')
+  if (!fs.existsSync(params.outputPath)) throw new Error('Output file missing')
+  return { outputPath: params.outputPath, ...inputProps }
 }
 
-main().catch(e => {
-  process.stderr.write('[render-worker] FATAL: ' + e.message + '\n' + (e.stack ?? '') + '\n')
-  process.exit(1)
-})
+module.exports = { render, musicFor, PUBLIC_DIR }
+
+if (require.main === module) {
+  const raw = process.argv[2]
+  if (!raw) {
+    process.stderr.write('No params argument\n')
+    process.exit(1)
+  }
+  const params = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'))
+  render(params)
+    .then((r) => process.stdout.write(r.outputPath + '\n'))
+    .catch((e) => {
+      process.stderr.write('[render-worker] FATAL: ' + e.message + '\n' + (e.stack ?? '') + '\n')
+      process.exit(1)
+    })
+}

@@ -44,7 +44,7 @@ export default function BackgroundsPage() {
       <div>
         <h1 className="text-[length:var(--text-fluid-2xl)] font-bold font-[var(--font-playfair)]">Background Videos</h1>
         <p className="text-muted-foreground text-[length:var(--text-fluid-sm)] mt-1">
-          Add MP4 videos here. They'll be blurred behind your quotes. You can also drop files directly into the <code className="bg-secondary px-1 rounded">backgrounds/</code> folder.
+          Add images, GIFs or MP4s here. They rotate behind your quotes. You can also drop files directly into the <code className="bg-secondary px-1 rounded">public/backgrounds/</code> folder.
         </p>
       </div>
 
@@ -54,7 +54,7 @@ export default function BackgroundsPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <label className="cursor-pointer block">
-            <input type="file" accept="video/*" className="hidden" onChange={handleUpload} disabled={uploading} />
+            <input type="file" accept="image/*,video/*" className="hidden" onChange={handleUpload} disabled={uploading} />
             <div className={`border-2 border-dashed border-border rounded-lg p-8 text-center hover:border-primary/50 transition-colors ${uploading ? 'opacity-50' : ''}`}>
               <Upload size={24} className="mx-auto mb-2 text-muted-foreground" />
               <p className="text-[length:var(--text-fluid-sm)] text-muted-foreground">{uploading ? 'Uploading…' : 'Click to select an MP4/MOV/WebM file'}</p>
@@ -72,7 +72,7 @@ export default function BackgroundsPage() {
           {files.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground text-[length:var(--text-fluid-sm)]">
               <Video size={32} className="mx-auto mb-2 opacity-40" />
-              <p>No backgrounds yet. Upload a video or drop MP4 files into the <code className="bg-secondary px-1 rounded">backgrounds/</code> folder.</p>
+              <p>No backgrounds yet. Upload an image, GIF or video, or drop files into the <code className="bg-secondary px-1 rounded">public/backgrounds/</code> folder.</p>
             </div>
           ) : (
             <div className="space-y-2">
