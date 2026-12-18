@@ -8,7 +8,12 @@
 
 const SB = Deno.env.get('SUPABASE_URL')!
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-const COMPOSIO = 'https://backend.composio.dev/api/v3'
+// COMPOSIO_API_KEY may be a Composio Connect consumer key (ck_…), used through the Connect MCP server,
+// or a project API key, used through the REST API.
+const COMPOSIO_REST = 'https://backend.composio.dev/api/v3.1'
+const COMPOSIO_MCP = 'https://connect.composio.dev/mcp'
+const composioKey = () => Deno.env.get('COMPOSIO_API_KEY') ?? ''
+const isConnectKey = () => composioKey().startsWith('ck_')
 const IG_USER_ID = '17841477875734146' // @solitude_script
 const IG_USERNAME = 'solitude_script' // the only account this function may post to
 const BUCKET = 'solitude'
@@ -41,9 +46,9 @@ const update = (slot: number, fields: Record<string, unknown>) =>
 const replan = () => db('POST', 'rpc/solitude_replan', {})
 
 async function composio(method: string, route: string, body?: unknown) {
-  const res = await fetch(COMPOSIO + route, {
+  const res = await fetch(COMPOSIO_REST + route, {
     method,
-    headers: { 'x-api-key': Deno.env.get('COMPOSIO_API_KEY') ?? '', 'content-type': 'application/json' },
+    headers: { 'x-api-key': composioKey(), 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
@@ -53,25 +58,93 @@ async function composio(method: string, route: string, body?: unknown) {
   return json
 }
 
-async function tool(slug: string, args: Record<string, unknown>, account: string) {
-  const body = { connected_account_id: account, arguments: args }
-  let r
-  try {
-    r = await composio('POST', `/tools/execute/${slug}`, body)
-  } catch (e) {
-    if (!/version/i.test(errText(e))) throw e
-    r = await composio('POST', `/tools/execute/${slug}`, { ...body, version: 'latest' })
-  }
+async function restTool(slug: string, args: Record<string, unknown>, account: string) {
+  const r = await composio('POST', `/tools/execute/${slug}`, { connected_account_id: account, arguments: args })
   if (!r.successful) throw new Error(`${slug}: ${JSON.stringify(r.error ?? r).slice(0, 300)}`)
   return r.data
 }
 
+// Minimal MCP client (streamable HTTP) for Composio Connect.
+const mcpState = { ready: false, session: '', protocol: '2025-06-18', id: 0 }
+
+async function mcp(method: string, params?: unknown, notification = false) {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-consumer-api-key': composioKey(),
+  }
+  if (mcpState.session) headers['mcp-session-id'] = mcpState.session
+  if (method !== 'initialize') headers['mcp-protocol-version'] = mcpState.protocol
+  const id = notification ? undefined : ++mcpState.id
+  const res = await fetch(COMPOSIO_MCP, {
+    method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...(id ? { id } : {}), method, ...(params ? { params } : {}) }),
+  })
+  mcpState.session = res.headers.get('mcp-session-id') ?? mcpState.session
+  const text = await res.text()
+  if (!res.ok) throw new Error(`Composio Connect ${method}: HTTP ${res.status} ${text.slice(0, 300)}`)
+  if (notification) return null
+  const messages = (res.headers.get('content-type') ?? '').includes('text/event-stream')
+    ? text.split('\n').filter((l) => l.startsWith('data:')).map((l) => { try { return JSON.parse(l.slice(5).trim()) } catch { return null } })
+    : [JSON.parse(text)]
+  const reply = messages.find((m) => m?.id === id)
+  if (!reply) throw new Error(`Composio Connect ${method}: no reply (${text.slice(0, 200)})`)
+  if (reply.error) throw new Error(`Composio Connect ${method}: ${JSON.stringify(reply.error).slice(0, 300)}`)
+  return reply.result
+}
+
+// Calls a Composio Connect MCP tool and returns its JSON reply.
+async function connectCall(name: string, args: Record<string, unknown>) {
+  if (!mcpState.ready) {
+    const init = await mcp('initialize', { protocolVersion: mcpState.protocol, capabilities: {}, clientInfo: { name: 'solitude-post', version: '1.0.0' } })
+    if (init?.protocolVersion) mcpState.protocol = init.protocolVersion
+    await mcp('notifications/initialized', undefined, true)
+    mcpState.ready = true
+  }
+  const result = await mcp('tools/call', { name, arguments: args })
+  const text = (result?.content ?? []).map((c: any) => c.text ?? '').join('')
+  try {
+    return { isError: !!result?.isError, out: JSON.parse(text) }
+  } catch {
+    throw new Error(`${name}: unexpected reply ${text.slice(0, 300)}`)
+  }
+}
+
+// The Instagram connections this Composio Connect key can use.
+async function connectAccounts(): Promise<{ id: string; username?: string; status?: string }[]> {
+  const { out } = await connectCall('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [{ name: 'instagram', action: 'list' }] })
+  return (out?.data?.results?.instagram?.accounts ?? []).map((a: any) => ({ id: a.id, username: a.user_info?.username, status: a.status }))
+}
+
+async function connectTool(slug: string, args: Record<string, unknown>, account: string) {
+  const { isError, out } = await connectCall('COMPOSIO_MULTI_EXECUTE_TOOL', {
+    tools: [{ tool_slug: slug, account, arguments: args }], sync_response_to_workbench: false, thought: 'Solitude Script scheduled Instagram post',
+  })
+  const result = { isError }
+  const first = out?.data?.results?.[0]
+  const r = first?.response
+  if (result?.isError || !out?.successful || !r?.successful) {
+    throw new Error(`${slug}: ${JSON.stringify(r?.error ?? first?.error ?? first ?? out).slice(0, 400)}`)
+  }
+  return r.data
+}
+
+const tool = (slug: string, args: Record<string, unknown>, account: string) =>
+  isConnectKey() ? connectTool(slug, args, account) : restTool(slug, args, account)
+
 // The Composio connection whose Instagram username is solitude_script, with its recent posts.
 async function findAccount(): Promise<{ account: string; recent: Media[] }> {
   const pinned = Deno.env.get('COMPOSIO_CONNECTED_ACCOUNT_ID')
-  const ids: string[] = pinned
-    ? [pinned]
-    : ((await composio('GET', '/connected_accounts?toolkit_slugs=instagram&statuses=ACTIVE&limit=50')).items ?? []).map((a: any) => a.id)
+  let ids: string[]
+  if (pinned) {
+    ids = [pinned]
+  } else if (isConnectKey()) {
+    const accounts = await connectAccounts()
+    ids = accounts.filter((a) => a.username === IG_USERNAME && a.status === 'active').map((a) => a.id)
+    if (!ids.length) {
+      const seen = accounts.map((a) => `${a.id}=@${a.username ?? '?'} (${a.status})`).join(', ') || 'no Instagram connections'
+      throw new Error(`This Composio Connect key has no active Instagram connection for @${IG_USERNAME}; it sees: ${seen}`)
+    }
+  } else {
+    ids = ((await composio('GET', '/connected_accounts?toolkit_slugs=instagram&statuses=ACTIVE&limit=50')).items ?? []).map((a: any) => a.id)
+  }
   const seen: string[] = []
   for (const id of ids) {
     try {
@@ -142,7 +215,7 @@ async function run(check: boolean) {
   if (check) {
     const video = await fetch(videoUrl, { method: 'HEAD' })
     return {
-      ok: true, account, username: IG_USERNAME, recentPosts: recent.length,
+      ok: true, via: isConnectKey() ? 'Composio Connect' : 'Composio API', account, username: IG_USERNAME, recentPosts: recent.length,
       next: { slot: reel.slot, lang: reel.lang, theme: reel.theme, due_at: reel.due_at, status: reel.status, video: video.status },
     }
   }
