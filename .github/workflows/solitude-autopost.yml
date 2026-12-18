@@ -1,22 +1,16 @@
-# Posts the next Solitude Script Reel to Instagram every 4 hours. Free on public repos, no AI used.
-# Needs the repository secret COMPOSIO_API_KEY (Settings → Secrets and variables → Actions).
-# Runs only from the default branch (main).
-name: Solitude autopost
+# Manual fallback poster. Scheduled Instagram posting runs in Supabase
+# (supabase/functions/solitude-post, set up by solitude-autopilot/scripts/supabase-setup.js),
+# so this workflow only runs when started by hand from the Actions tab.
+# Needs the repository secret COMPOSIO_API_KEY.
+name: Solitude autopost (manual)
 
 on:
-  schedule:
-    - cron: '40 4,8,12,16 * * *' # 07:40, 11:40, 15:40, 19:40 EAT
-  push: # a change to the poster itself gets a dry run (render and upload, no post)
-    branches: [main, 'claude/**']
-    paths:
-      - '.github/workflows/solitude-autopost.yml'
-      - 'solitude-autopilot/scripts/publish.js'
   workflow_dispatch:
     inputs:
       dry_run:
         description: 'Render and upload only; do not post'
         type: boolean
-        default: false
+        default: true
       force:
         description: 'Post even if the last post was under 2 hours ago'
         type: boolean
@@ -25,8 +19,8 @@ on:
 permissions:
   contents: write
 
-concurrency: # dry runs get their own group so they can never displace a queued real post
-  group: ${{ github.event_name == 'push' && format('solitude-dry-run-{0}', github.ref) || 'solitude-autopost' }}
+concurrency:
+  group: solitude-autopost
   cancel-in-progress: false
 
 jobs:
@@ -49,9 +43,9 @@ jobs:
           COMPOSIO_API_KEY: ${{ secrets.COMPOSIO_API_KEY }}
           COMPOSIO_CONNECTED_ACCOUNT_ID: ${{ vars.COMPOSIO_CONNECTED_ACCOUNT_ID }}
           RENDER_CONCURRENCY: '4'
-        run: node scripts/publish.js ${{ (github.event_name == 'push' || inputs.dry_run) && '--dry-run' || '' }} ${{ inputs.force && '--force' || '' }}
+        run: node scripts/publish.js ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.force && '--force' || '' }}
       - name: Save the post log
-        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

@@ -1,5 +1,5 @@
-// Posts the next Solitude Script video to Instagram. No AI involved: GitHub Actions runs this
-// every 4 hours (.github/workflows/solitude-autopost.yml).
+// Posts the next Solitude Script video to Instagram. Manual fallback only: scheduled posting runs in
+// Supabase (supabase/functions/solitude-post); .github/workflows/solitude-autopost.yml runs this by hand.
 //
 //   1. Reads the post log (src/data/solitude/posted.json) and picks the next video in order.
 //      A missed run is never skipped: the next run posts the video that was due.
