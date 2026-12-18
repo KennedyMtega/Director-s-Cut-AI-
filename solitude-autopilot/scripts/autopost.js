@@ -25,17 +25,61 @@ function currentSlot(now = Date.now()) {
   return SLOT_OFFSET + (k < 0 ? dayIndex * 4 - 1 : dayIndex * 4 + k)
 }
 
+// Free public file hosts, tried in order. Instagram copies the video when the post container is
+// created, so a short expiry is enough. Each entry: [name, curl args for the file, parse(stdout) -> direct URL].
+// Free hosts come and go (catbox paused uploads in Dec 2026), hence the fallbacks.
+const HOSTS = [
+  ['qu.ax', (f) => ['-F', `files[]=@${f}`, '-F', 'expiry=1', 'https://qu.ax/upload.php'], (out) => {
+    // Returns {"files":[{"url":"https://qu.ax/<id>"}]}; the raw file is served at /x/<id>.mp4.
+    const u = JSON.parse(out).files?.[0]?.url
+    const id = u && /^https:\/\/qu\.ax\/([A-Za-z0-9_-]+)(\.mp4)?$/.exec(u)
+    return id ? `https://qu.ax/x/${id[1]}.mp4` : null
+  }],
+  ['catbox', (f) => ['-F', 'reqtype=fileupload', '-F', `fileToUpload=@${f}`, 'https://catbox.moe/user/api.php'],
+    (out) => (/^https:\/\/files\.catbox\.moe\/\S+\.mp4$/.test(out) ? out : null)],
+  ['litterbox', (f) => ['-F', 'reqtype=fileupload', '-F', 'time=72h', '-F', `fileToUpload=@${f}`, 'https://litterbox.catbox.moe/resources/internals/api.php'],
+    (out) => (/^https:\/\/litter\.catbox\.moe\/\S+\.mp4$/.test(out) ? out : null)],
+  ['tmpfiles', (f) => ['-F', `file=@${f}`, 'https://tmpfiles.org/api/v1/upload'], (out) => {
+    const u = JSON.parse(out).data?.url
+    return u ? u.replace(/^https?:\/\/tmpfiles\.org\//, 'https://tmpfiles.org/dl/') : null
+  }],
+  ['uguu', (f) => ['-F', `files[]=@${f}`, 'https://uguu.se/upload'], (out) => JSON.parse(out).files?.[0]?.url || null],
+]
+
+// Some hosts serve the raw file only to known link-preview crawlers (and to their own pages),
+// so check the URL the way Meta's fetcher sees it: full download, same size, video content type.
+const FETCHER_UA = 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'
+
+function servesFile(url, size) {
+  try {
+    const out = execFileSync('curl', ['-sS', '-L', '--max-time', '180', '-A', FETCHER_UA, '-o', '/dev/null',
+      '-w', '%{http_code} %{size_download} %{content_type}', url], { encoding: 'utf8' }).trim()
+    const [code, got, type = ''] = out.split(' ')
+    return code === '200' && Number(got) === size && /^(video\/mp4|application\/octet-stream)/.test(type)
+  } catch {
+    return false
+  }
+}
+
 function upload(file) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const out = execFileSync('curl', ['-sS', '--max-time', '300', '-F', 'reqtype=fileupload', '-F', `fileToUpload=@${file}`, 'https://catbox.moe/user/api.php'], { encoding: 'utf8' }).trim()
-      if (/^https:\/\/files\.catbox\.moe\/\S+\.mp4$/.test(out)) return out
-      process.stderr.write(`[autopost] upload attempt ${attempt} failed: ${out.slice(0, 200)}\n`)
-    } catch (e) {
-      process.stderr.write(`[autopost] upload attempt ${attempt} failed: ${e.message}\n`)
+  const size = fs.statSync(file).size
+  for (const [name, args, parse] of HOSTS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let out = ''
+      try {
+        out = execFileSync('curl', ['-sS', '--max-time', '300', ...args(file)], { encoding: 'utf8' }).trim()
+        const url = parse(out)
+        if (url && servesFile(url, size)) {
+          process.stderr.write(`[autopost] uploaded to ${name}: ${url}\n`)
+          return url
+        }
+        process.stderr.write(`[autopost] ${name} attempt ${attempt}: no usable URL (${out.slice(0, 160)})\n`)
+      } catch (e) {
+        process.stderr.write(`[autopost] ${name} attempt ${attempt} failed: ${(e.message || '').slice(0, 160)}\n`)
+      }
     }
   }
-  throw new Error('Upload failed after 3 attempts')
+  throw new Error(`Upload failed on every host: ${HOSTS.map((h) => h[0]).join(', ')}`)
 }
 
 async function main() {
@@ -68,7 +112,11 @@ async function main() {
   }) + '\n')
 }
 
-main().catch((e) => {
-  process.stderr.write('[autopost] FATAL: ' + e.message + '\n')
-  process.exit(1)
-})
+if (require.main === module) {
+  main().catch((e) => {
+    process.stderr.write('[autopost] FATAL: ' + e.message + '\n')
+    process.exit(1)
+  })
+}
+
+module.exports = { currentSlot, upload }

@@ -1,52 +1,50 @@
 # Solitude Script — Gemini background prompts
 
-Generate these at gemini.google.com, then upload the files to
-`solitude-autopilot/public/backgrounds/` on GitHub (Add file → Upload files → Commit to `main`).
-Every video picks the next file in that folder automatically. Images (`.jpg`/`.png`/`.webp`),
-GIFs (`.gif`) and short clips (`.mp4`) all work.
+Most themes (poster, editorial, highlighter, handwritten, dusk) draw their own paper, colour and
+landscape, so they need no images. Two themes use your Gemini images:
 
-**Rules that keep the feed consistent**
-- Always ask for **vertical 9:16, portrait**. If Gemini gives a square, it still works (it gets cropped).
-- **No text, no letters, no logos, no watermarks** in the image — our quote goes on top.
-- Keep the **middle of the frame calm and dark** (that's where the words sit).
-- Name files by mood so they're easy to manage, e.g. `night-rain-01.jpg`, `ocean-loop-02.gif`.
+| Theme | File name must start with | What it needs |
+|---|---|---|
+| **cinematic** | `photo-` | Dark, moody vertical photo. The quote sits over the upper half. |
+| **sun** | `ink-` | Black ink-wash landscape on a plain **white** background (white turns into the cream paper). |
 
-Paste this line at the end of every prompt:
+Send the images to Claude in chat (a zip is fine) or upload them to
+`solitude-autopilot/public/backgrounds/`. Each new video takes the next file of its type.
+Images (`.jpg`/`.png`/`.webp`), GIFs (`.gif`) and short clips (`.mp4`) all work.
+Right now there is one: `photo-serengeti-acacia-01.jpg`, so every cinematic video uses it until more arrive.
 
-> Vertical 9:16 portrait, cinematic, moody low-key lighting, deep shadows, soft film grain, shallow depth of field, lots of dark negative space in the center, no text, no letters, no logos, photorealistic, 4K.
+**Rules for every image**
+- **No text, no letters, no logos, no watermarks.** The quote goes on top.
+- Name files by type and mood, e.g. `photo-ocean-dusk-02.jpg`, `ink-kilimanjaro-01.png`.
 
 ---
 
-## Still images (generate 2–3 of each)
+## `photo-` images (cinematic theme)
 
-1. **Lone silhouette at the window** — A lone African young man silhouetted against a rain-streaked window at night, city lights of Dar es Salaam blurred into warm bokeh outside, cold blue room, quiet loneliness.
-2. **Empty bench, Indian Ocean dusk** — An empty wooden bench facing the Indian Ocean at blue hour, faint orange line on the horizon, gentle waves, the feeling of someone who just left.
-3. **Candle in the dark** — A single candle burning on a wooden table in a pitch-black room, smoke curling upward, warm amber glow fading into darkness.
-4. **Kilimanjaro before dawn** — Mount Kilimanjaro silhouette before sunrise, deep violet sky, a few last stars, mist in the valley, vast and silent.
-5. **Rainy street, red neon** — A wet empty street at midnight in an East African city, a single red neon reflection in a puddle, a figure with an umbrella walking away, out of focus.
-6. **Chess king alone** — A black chess king standing alone on a dark chessboard, single hard spotlight from above, the other pieces fallen in shadow.
-7. **Hands holding a cup** — Close-up of dark-skinned hands holding a steaming cup of tea at dawn, soft window light, steam rising, calm and reflective.
-8. **Golden savanna tree** — A lone acacia tree on the Serengeti at golden hour, long shadow, dust in the air, warm gold light against a dark sky.
-9. **Mirror reflection** — A young woman's reflection in a cracked mirror in a dim room, face half in shadow, introspective, cold teal and warm skin tones.
-10. **Road into fog** — An empty road disappearing into thick fog at night, one streetlight glowing, deep blue tones, uncertain journey.
+End every prompt with:
 
-## Looping GIFs (choose the **GIF** option in Gemini)
+> Vertical 9:16 portrait, cinematic, low-key light, deep shadows, soft film grain. Keep the top half calm and empty (dark sky or shadow); put the subject in the lower half. No text, no letters, no logos. Photorealistic, 4K.
 
-Add this to each: *"Seamless perfect loop, slow subtle motion only, 3–4 seconds, camera locked, vertical 9:16, no text."*
+1. **Serengeti acacia at dusk.** A lone acacia on the Serengeti at last light, thin gold line on the horizon, dark violet sky above.
+2. **Indian Ocean, blue hour.** An empty wooden dhow resting on wet sand at blue hour, calm water, faint orange horizon.
+3. **Kilimanjaro before dawn.** Kilimanjaro's silhouette low in the frame before sunrise, deep indigo sky, mist in the valley.
+4. **Lamu alley at night.** A narrow stone alley in Lamu at night, one warm lantern at the far end, carved wooden door in shadow.
+5. **Tea at dawn.** Dark-skinned hands around a steaming cup of chai at the bottom of the frame, soft window light, dark room above.
+6. **Rain on a window.** Raindrops on a dark window at night, blurred warm city lights of Dar es Salaam in the lower third.
+7. **Road into fog.** An empty red-earth road disappearing into fog at night, one streetlight glowing low in the frame.
+8. **Candle in the dark.** A single candle at the bottom of a black frame, thin smoke rising into darkness.
 
-1. **Rain on glass** — Raindrops sliding slowly down a dark window at night, blurred city lights behind pulsing softly.
-2. **Candle flicker** — A single candle flame flickering gently in a black room, thin smoke rising and curling.
-3. **Night ocean** — Dark ocean waves rolling slowly under moonlight, silver light shimmering on the water.
-4. **Drifting smoke** — Slow white smoke drifting through a beam of light in a pitch-black room.
-5. **Falling embers** — Tiny glowing orange embers floating upward against a black background.
-6. **Stars over the savanna** — Stars twinkling slowly above a silhouetted acacia tree, faint drifting clouds.
+**Moving backgrounds (choose GIF or video in Gemini)**: add *"seamless loop, slow subtle motion only, camera locked, 4 seconds."*
+Ideas: rain on glass, night ocean waves, candle flicker, stars over an acacia.
 
-## Mood → quote style (optional)
+## `ink-` images (sun theme)
 
-| Style | Theme | Best backgrounds |
-|---|---|---|
-| A | Kina cha Hisia (deep feelings) | window silhouette, candle, mirror |
-| B | Saikolojia ya Giza (dark psychology) | red neon street, chess king, smoke |
-| C | Majonzi ya Moyo (heartbreak) | empty bench, rain on glass, fog road |
-| D | Akili ya Kiongozi (leader mindset) | Kilimanjaro, chess king, embers |
-| E | Thamani ya Nafsi (self-worth) | savanna tree, tea at dawn, stars |
+End every prompt with:
+
+> Traditional black ink-wash painting (sumi-e style) on plain pure white paper, square 1:1, landscape fills only the bottom half, top half completely empty white, soft gradients from black to light grey, no colour, no text, no signature, no seal.
+
+1. **Kilimanjaro ridges.** Layered ridges of Kilimanjaro's foothills, nearest ridge darkest, distant ones fading to pale grey.
+2. **Usambara mountains.** Steep misty hills with tiny trees on the ridgeline.
+3. **Baobab plain.** A wide plain with two baobab trees and low hills behind them.
+4. **Lake shore.** Gentle hills reflected in a still lake, a small fishing boat.
+5. **Acacia ridge.** A single flat-topped acacia on a rocky ridge, mist below.
