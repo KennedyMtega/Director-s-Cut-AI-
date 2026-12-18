@@ -1,2 +1,4 @@
 # solitude-autopilot is a local-only app — never deploy to Vercel
 solitude-autopilot
+# Supabase Edge Functions run on Deno in Supabase, not in the Next.js app
+supabase/functions

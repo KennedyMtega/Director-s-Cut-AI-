@@ -1,5 +1,5 @@
-// Posts the next Solitude Script video to Instagram. No AI involved: GitHub Actions runs this
-// every 4 hours (.github/workflows/solitude-autopost.yml).
+// Posts the next Solitude Script video to Instagram. Manual fallback only: scheduled posting runs in
+// Supabase (supabase/functions/solitude-post); .github/workflows/solitude-autopost.yml runs this by hand.
 //
 //   1. Reads the post log (src/data/solitude/posted.json) and picks the next video in order.
 //      A missed run is never skipped: the next run posts the video that was due.
@@ -25,6 +25,9 @@ const IG_USERNAME = 'solitude_script' // the only account this script may post t
 const MIN_GAP_HOURS = 2
 
 const say = (msg) => process.stderr.write(`[publish] ${msg}\n`)
+// On GitHub Actions, also show the outcome as an annotation on the run (readable via the checks API).
+const annotate = (level, msg) =>
+  process.env.GITHUB_ACTIONS && console.log(`::${level}::${msg.replace(/%/g, '%25').replace(/\r?\n/g, ' ')}`)
 const firstLine = (s) => String(s || '').split('\n')[0].trim()
 const igTime = (s) => Date.parse(String(s).replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))
 
@@ -53,18 +56,19 @@ async function findAccount() {
   const ids = pinned
     ? [pinned]
     : ((await api('GET', '/connected_accounts?toolkit_slugs=instagram&statuses=ACTIVE&limit=50')).items || []).map((a) => a.id)
+  const seen = []
   for (const id of ids) {
     try {
       const page = await tool('INSTAGRAM_GET_IG_USER_MEDIA', { ig_user_id: 'me', fields: 'id,caption,permalink,timestamp,username', limit: 25 }, id)
       const recent = page.data || []
       const username = recent.find((m) => m.username)?.username
-      say(`Instagram connection ${id}: @${username || 'unknown'}`)
+      seen.push(`${id}=@${username || 'unknown'}`)
       if (username === IG_USERNAME) return { account: id, recent }
     } catch (e) {
-      say(`Instagram connection ${id}: ${e.message}`)
+      seen.push(`${id}: ${e.message.slice(0, 160)}`)
     }
   }
-  throw new Error(`No active Composio Instagram connection for @${IG_USERNAME} (checked ${ids.length}). Connect it in the Composio project that COMPOSIO_API_KEY belongs to.`)
+  throw new Error(`No active Composio Instagram connection for @${IG_USERNAME} (checked ${ids.length}: ${seen.join('; ') || 'none'}). Connect it in the Composio project that COMPOSIO_API_KEY belongs to.`)
 }
 
 const logEntry = (slot, post, media) => ({
@@ -113,7 +117,9 @@ async function main() {
   await render({ props: post.props, outputPath })
 
   if (dryRun) {
-    say(`Dry run: rendered and uploaded ${upload(outputPath)}; nothing posted`)
+    const url = upload(outputPath)
+    say(`Dry run: rendered and uploaded ${url}; nothing posted`)
+    annotate('notice', `Dry run OK: Composio connection ${account} is @${IG_USERNAME}; ${recent.length} recent posts read; next is slot ${slot} (${post.lang}, ${post.props.theme}), rendered and uploaded to ${url}. Nothing posted.`)
     return
   }
 
@@ -141,9 +147,11 @@ async function main() {
   log.posts.push(logEntry(slot, post, media))
   fs.writeFileSync(LOG, JSON.stringify(log, null, 1) + '\n')
   say(`Posted slot ${slot}: ${media.permalink}`)
+  annotate('notice', `Posted slot ${slot} (${post.lang}, ${post.props.theme}): ${media.permalink}`)
 }
 
 main().catch((e) => {
   say('FAILED: ' + e.message)
+  annotate('error', 'Solitude autopost failed: ' + e.message)
   process.exit(1)
 })

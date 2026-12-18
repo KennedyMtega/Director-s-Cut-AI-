@@ -50,7 +50,7 @@ async function render(params) {
     composition,
     serveUrl,
     codec: 'h264',
-    crf: 21,
+    crf: Number(process.env.RENDER_CRF) || 21,
     pixelFormat: 'yuv420p',
     concurrency: Number(process.env.RENDER_CONCURRENCY) || 1,
     audioBitrate: '192k',

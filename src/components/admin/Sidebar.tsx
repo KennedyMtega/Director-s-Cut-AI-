@@ -5,13 +5,14 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   LayoutDashboard, FileVideo, BarChart2, Settings,
-  TrendingUp, LogOut, Library, Menu, X,
+  TrendingUp, LogOut, Library, Menu, X, CalendarClock,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 
 const NAV_ITEMS = [
   { href: '/admin/dashboard',    label: 'Dashboard',    icon: LayoutDashboard },
+  { href: '/admin/solitude',     label: 'Solitude Reels', icon: CalendarClock },
   { href: '/admin/content',      label: 'Content',      icon: FileVideo },
   { href: '/admin/overlays',     label: 'Overlays',     icon: Library },
   { href: '/admin/analytics',    label: 'Analytics',    icon: BarChart2 },

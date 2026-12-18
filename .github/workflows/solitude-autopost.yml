@@ -1,17 +1,16 @@
-# Posts the next Solitude Script Reel to Instagram every 4 hours. Free on public repos, no AI used.
-# Needs the repository secret COMPOSIO_API_KEY (Settings → Secrets and variables → Actions).
-# Runs only from the default branch (main).
-name: Solitude autopost
+# Manual fallback poster. Scheduled Instagram posting runs in Supabase
+# (supabase/functions/solitude-post, set up by solitude-autopilot/scripts/supabase-setup.js),
+# so this workflow only runs when started by hand from the Actions tab.
+# Needs the repository secret COMPOSIO_API_KEY.
+name: Solitude autopost (manual)
 
 on:
-  schedule:
-    - cron: '40 4,8,12,16 * * *' # 07:40, 11:40, 15:40, 19:40 EAT
   workflow_dispatch:
     inputs:
       dry_run:
         description: 'Render and upload only; do not post'
         type: boolean
-        default: false
+        default: true
       force:
         description: 'Post even if the last post was under 2 hours ago'
         type: boolean
@@ -53,4 +52,5 @@ jobs:
           git add src/data/solitude/posted.json
           if git diff --cached --quiet; then echo 'Nothing new to log'; exit 0; fi
           git commit -m 'chore(solitude): log Instagram post'
-          git push
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 10; done
+          exit 1
