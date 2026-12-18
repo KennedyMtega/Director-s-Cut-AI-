@@ -6,6 +6,11 @@ name: Solitude autopost
 on:
   schedule:
     - cron: '40 4,8,12,16 * * *' # 07:40, 11:40, 15:40, 19:40 EAT
+  push: # a change to the poster itself gets a dry run (render and upload, no post)
+    branches: [main, 'claude/**']
+    paths:
+      - '.github/workflows/solitude-autopost.yml'
+      - 'solitude-autopilot/scripts/publish.js'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,8 +25,8 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: solitude-autopost
+concurrency: # dry runs get their own group so they can never displace a queued real post
+  group: ${{ github.event_name == 'push' && format('solitude-dry-run-{0}', github.ref) || 'solitude-autopost' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,13 +49,14 @@ jobs:
           COMPOSIO_API_KEY: ${{ secrets.COMPOSIO_API_KEY }}
           COMPOSIO_CONNECTED_ACCOUNT_ID: ${{ vars.COMPOSIO_CONNECTED_ACCOUNT_ID }}
           RENDER_CONCURRENCY: '4'
-        run: node scripts/publish.js ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.force && '--force' || '' }}
+        run: node scripts/publish.js ${{ (github.event_name == 'push' || inputs.dry_run) && '--dry-run' || '' }} ${{ inputs.force && '--force' || '' }}
       - name: Save the post log
-        if: ${{ !inputs.dry_run }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add src/data/solitude/posted.json
           if git diff --cached --quiet; then echo 'Nothing new to log'; exit 0; fi
           git commit -m 'chore(solitude): log Instagram post'
-          git push
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 10; done
+          exit 1
