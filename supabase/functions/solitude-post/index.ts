@@ -124,7 +124,11 @@ async function run(check: boolean) {
   if (!check && reel.status === 'queued' && (!reel.due_at || Date.parse(reel.due_at) > now)) {
     return { ok: true, waiting: reel.slot, due_at: reel.due_at }
   }
-  if (!Deno.env.get('COMPOSIO_API_KEY')) throw new Error('The COMPOSIO_API_KEY secret is not set (Supabase: Edge Functions → Secrets)')
+  if (!Deno.env.get('COMPOSIO_API_KEY')) {
+    const msg = 'The COMPOSIO_API_KEY secret is not set (Supabase: Edge Functions → Secrets)'
+    if (!check) await update(reel.slot, { last_error: msg }) // shown on the website's Solitude Reels page
+    throw new Error(msg)
+  }
 
   const videoUrl = `${SB}/storage/v1/object/public/${BUCKET}/${reel.video_path}`
   let account: string, recent: Media[]
