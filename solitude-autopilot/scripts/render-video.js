@@ -1,5 +1,7 @@
 // Standalone render worker — runs as a child process outside Next.js/Turbopack.
 // Usage: node scripts/render-video.js <base64-encoded-params>
+// params: { props, outputPath }  (props = PostProps, see src/remotion/themes.tsx)
+//     or the legacy { hook, body, style, watermark, background?, music?, outputPath } from the local app.
 'use strict'
 
 const path = require('path')
@@ -13,38 +15,43 @@ function musicFor(style, seed) {
   return files.length ? files[seed % files.length] : ''
 }
 
-async function render(params) {
-  const { bundle } = require('@remotion/bundler')
-  const { renderMedia, selectComposition, ensureBrowser } = require('@remotion/renderer')
+function legacyProps(params) {
+  const seed = Number.isInteger(params.seed) ? params.seed : Math.floor(Math.random() * 1000)
+  const body = String(params.body || '').split('\n').map((l) => l.trim()).filter(Boolean).join(', ')
+  const text = [params.hook, body].filter(Boolean).join('. ') + '.'
+  return {
+    theme: 'highlighter', variant: seed, lang: 'sw', text, credit: 'Solitude Script', meta: '', secondary: '', tag: '', index: 1,
+    cta: '[Hifadhi] hii kwa siku ngumu.', ctaIcon: 'save', kicker: 'Asante kwa kusoma', handle: params.watermark || '@solitude_script',
+    background: '', music: params.music ?? musicFor(params.style || 'A', seed),
+  }
+}
 
+let bundled = null
+async function getBundle() {
+  if (bundled) return bundled
+  const { bundle } = require('@remotion/bundler')
+  const { ensureBrowser } = require('@remotion/renderer')
   process.stderr.write('[render-worker] Ensuring browser…\n')
   await ensureBrowser()
-
   process.stderr.write('[render-worker] Bundling composition…\n')
-  const bundleLocation = await bundle({
-    entryPoint: path.join(ROOT, 'src', 'remotion', 'remotion-entry.tsx'),
-    publicDir: PUBLIC_DIR,
-  })
+  bundled = await bundle({ entryPoint: path.join(ROOT, 'src', 'remotion', 'remotion-entry.tsx'), publicDir: PUBLIC_DIR })
+  return bundled
+}
 
-  const seed = Number.isInteger(params.seed) ? params.seed : Math.floor(Math.random() * 1000)
-  const inputProps = {
-    hook: params.hook,
-    body: params.body,
-    watermark: params.watermark,
-    style: params.style,
-    background: params.background ?? '',
-    music: params.music ?? musicFor(params.style, seed),
-  }
+async function render(params) {
+  const { renderMedia, selectComposition } = require('@remotion/renderer')
+  const serveUrl = await getBundle()
+  const inputProps = params.props ?? legacyProps(params)
+  const composition = await selectComposition({ serveUrl, id: 'Post', inputProps })
 
-  const composition = await selectComposition({ serveUrl: bundleLocation, id: 'QuoteVideo', inputProps })
-
-  process.stderr.write('[render-worker] Rendering video…\n')
+  process.stderr.write(`[render-worker] Rendering ${composition.durationInFrames} frames (${(composition.durationInFrames / composition.fps).toFixed(1)} s)…\n`)
   let last = -1
   await renderMedia({
     composition,
-    serveUrl: bundleLocation,
+    serveUrl,
     codec: 'h264',
-    crf: 20,
+    crf: 21,
+    pixelFormat: 'yuv420p',
     concurrency: Number(process.env.RENDER_CONCURRENCY) || 1,
     audioBitrate: '192k',
     outputLocation: params.outputPath,
@@ -59,7 +66,7 @@ async function render(params) {
   return { outputPath: params.outputPath, ...inputProps }
 }
 
-module.exports = { render, musicFor, PUBLIC_DIR }
+module.exports = { render, getBundle, musicFor, PUBLIC_DIR }
 
 if (require.main === module) {
   const raw = process.argv[2]

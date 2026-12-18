@@ -1,43 +1,47 @@
+// Brand type system, embedded as base64 @font-face CSS (see scripts/build-fonts.js).
+// Anton (posters) · Playfair Display (serif, roman + bold italic) · Inter (labels) · Caveat (handwriting)
 import { useEffect, useState } from 'react'
 import { continueRender, delayRender } from 'remotion'
-import { BEBAS, INTER_SEMIBOLD, PLAYFAIR_ITALIC, PLAYFAIR_SEMIBOLD_ITALIC } from './font-data'
+import { FONT_CSS } from './font-data'
 
-export const FONT_HOOK = "'Bebas Neue', Impact, sans-serif"
-export const FONT_BODY = "'Playfair Display', Georgia, serif"
-export const FONT_UI = "'Inter', Arial, sans-serif"
+// Probe text touches every subset we embed (latin, latin-ext, vietnamese) so all files are decoded up front.
+const PROBE = 'AaĀāŞşẸẹṣḥ'
+const FACES = [
+  '400 40px "Anton"',
+  '500 40px "Playfair Display"', '700 40px "Playfair Display"', '800 40px "Playfair Display"',
+  'italic 500 40px "Playfair Display"', 'italic 700 40px "Playfair Display"', 'italic 800 40px "Playfair Display"',
+  '400 40px "Inter"', '500 40px "Inter"', '600 40px "Inter"', '800 40px "Inter"',
+  '500 40px "Caveat"', '700 40px "Caveat"',
+]
 
-const face = (family: string, data: string, weight: number, style = 'normal') =>
-  `@font-face{font-family:'${family}';src:url(data:font/woff2;base64,${data}) format('woff2');font-weight:${weight};font-style:${style};font-display:block;}`
+let loaded = false
 
-const CSS = [
-  face('Bebas Neue', BEBAS, 400),
-  face('Playfair Display', PLAYFAIR_ITALIC, 400, 'italic'),
-  face('Playfair Display', PLAYFAIR_SEMIBOLD_ITALIC, 600, 'italic'),
-  face('Inter', INTER_SEMIBOLD, 600),
-].join('')
-
-const PROBES = ['118px "Bebas Neue"', 'italic 400 46px "Playfair Display"', 'italic 600 46px "Playfair Display"', '600 30px "Inter"']
-
-export function injectBrandFonts() {
-  if (typeof document === 'undefined' || document.getElementById('brand-fonts')) return
-  const el = document.createElement('style')
-  el.id = 'brand-fonts'
-  el.textContent = CSS
-  document.head.appendChild(el)
+function inject() {
+  if (document.getElementById('brand-fonts')) return
+  const style = document.createElement('style')
+  style.id = 'brand-fonts'
+  style.textContent = FONT_CSS
+  document.head.appendChild(style)
 }
 
-export function useBrandFonts() {
-  const [handle] = useState(() => delayRender('Loading brand fonts'))
+/** Blocks rendering until every brand face is decoded, so text measurement and frames are exact. */
+export function useFontsReady(): boolean {
+  const [handle] = useState(() => (loaded ? null : delayRender('Loading brand fonts')))
+  const [ready, setReady] = useState(loaded)
+
   useEffect(() => {
-    injectBrandFonts()
+    if (loaded) { setReady(true); return }
+    inject()
     let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      continueRender(handle)
-    }
-    Promise.all(PROBES.map((p) => document.fonts.load(p))).then(finish, finish)
-    const t = setTimeout(finish, 5000)
+    const finish = () => { if (!done) { done = true; loaded = true; setReady(true) } }
+    Promise.all(FACES.map((f) => document.fonts.load(f, PROBE))).then(() => document.fonts.ready).then(finish, finish)
+    const t = setTimeout(finish, 8000)
     return () => clearTimeout(t)
-  }, [handle])
+  }, [])
+
+  useEffect(() => {
+    if (ready && handle !== null) continueRender(handle)
+  }, [ready, handle])
+
+  return ready
 }
