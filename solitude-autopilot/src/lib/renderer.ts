@@ -4,7 +4,8 @@ import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
 
 const OUTPUT_DIR = path.join(process.cwd(), 'output')
-const BACKGROUNDS_DIR = path.join(process.cwd(), 'backgrounds')
+export const BACKGROUNDS_DIR = path.join(process.cwd(), 'public', 'backgrounds')
+export const BACKGROUND_RE = /\.(jpe?g|png|webp|gif|mp4|mov|webm)$/i
 const WORKER_SCRIPT = path.join(process.cwd(), 'scripts', 'render-video.js')
 
 export function ensureDirs() {
@@ -16,7 +17,7 @@ export function getBackgrounds(): string[] {
   ensureDirs()
   try {
     return fs.readdirSync(BACKGROUNDS_DIR)
-      .filter(f => /\.(mp4|mov|webm|mkv)$/i.test(f))
+      .filter(f => BACKGROUND_RE.test(f))
   } catch {
     return []
   }
@@ -25,7 +26,7 @@ export function getBackgrounds(): string[] {
 export function pickBackground(): string {
   const files = getBackgrounds()
   if (files.length === 0) return ''
-  return '/backgrounds/' + files[Math.floor(Math.random() * files.length)]
+  return files[Math.floor(Math.random() * files.length)]
 }
 
 export interface RenderParams {
@@ -33,21 +34,21 @@ export interface RenderParams {
   body: string
   watermark: string
   style: string
-  backgroundVideo?: string
+  background?: string
 }
 
 export function renderVideo(params: RenderParams): Promise<string> {
   ensureDirs()
   const id = randomUUID()
   const outFile = path.join(OUTPUT_DIR, `${id}.mp4`)
-  const bgVideo = params.backgroundVideo ?? pickBackground()
+  const background = params.background ?? pickBackground()
 
   const workerParams = {
     hook: params.hook,
     body: params.body,
     watermark: params.watermark,
     style: params.style,
-    backgroundVideo: bgVideo,
+    background,
     outputPath: outFile,
   }
 

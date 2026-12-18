@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       body: quote.body,
       watermark,
       style: quote.style,
-      backgroundVideo: pickBackground(),
+      background: pickBackground(),
     })
 
     db.prepare(`UPDATE posts SET video_path = ?, status = 'ready' WHERE id = ?`).run(videoPath, postId)

@@ -70,7 +70,7 @@ export async function runScheduledPost(): Promise<{ success: boolean; error?: st
       body: quote.body,
       watermark,
       style: quote.style,
-      backgroundVideo: bgVideo,
+      background: bgVideo,
     })
 
     db.prepare(`UPDATE posts SET video_path = ?, status = 'ready' WHERE id = ?`).run(videoPath, postId)

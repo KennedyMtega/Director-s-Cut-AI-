@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getBackgrounds } from '@/lib/renderer'
+import { getBackgrounds, BACKGROUNDS_DIR, BACKGROUND_RE } from '@/lib/renderer'
 import path from 'path'
 import fs from 'fs'
-
-const BACKGROUNDS_DIR = path.join(process.cwd(), 'backgrounds')
 
 export async function GET() {
   const files = getBackgrounds()
@@ -15,17 +13,18 @@ export async function POST(req: NextRequest) {
   const file = formData.get('file') as File | null
   if (!file) return NextResponse.json({ error: 'No file' }, { status: 400 })
 
-  if (!/\.(mp4|mov|webm|mkv)$/i.test(file.name))
-    return NextResponse.json({ error: 'Must be a video file (mp4, mov, webm, mkv)' }, { status: 400 })
+  const name = path.basename(file.name)
+  if (!BACKGROUND_RE.test(name))
+    return NextResponse.json({ error: 'Must be an image, GIF or video (jpg, png, webp, gif, mp4, mov, webm)' }, { status: 400 })
 
   if (!fs.existsSync(BACKGROUNDS_DIR)) fs.mkdirSync(BACKGROUNDS_DIR, { recursive: true })
 
   const arrayBuf = await file.arrayBuffer()
   const buf = Buffer.from(arrayBuf)
-  const dest = path.join(BACKGROUNDS_DIR, file.name)
+  const dest = path.join(BACKGROUNDS_DIR, name)
   fs.writeFileSync(dest, buf)
 
-  return NextResponse.json({ success: true, filename: file.name })
+  return NextResponse.json({ success: true, filename: name })
 }
 
 export async function DELETE(req: NextRequest) {
