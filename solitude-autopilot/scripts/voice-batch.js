@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Voice series: Kennedy Mtega's cloned ElevenLabs voice → Remotion "Voice" video → Supabase Storage → scheduled.
-// The Supabase poster then posts each one to Instagram at 18:00 EAT (one a day, Swahili and English on
+// Each new Reel starts "held": watch it on the dashboard (Content → Voice series) and press Resume to approve.
+// The Supabase poster then posts it to Instagram at its 18:00 EAT slot (one a day, Swahili and English on
 // separate days) and, with ZERNIO_API_KEY set in Supabase, to TikTok and YouTube too.
 //
 // Usage (from solitude-autopilot/): node scripts/voice-batch.js [--limit N] [--dry]
@@ -152,7 +153,7 @@ async function main() {
     await sb('POST', 'solitude_reels', [{
       slot: j.slot, series: 'voice', lang: j.lang, entry_id: j.i, theme: j.piece.series, quote: j.title,
       byline: j.lang === 'sw' ? sw[0] + sw.slice(1).toLowerCase() : en[0] + en.slice(1).toLowerCase(),
-      caption: caption(j), cover_ms: 1500, video_path, due_at: day.toISOString(), status: 'queued',
+      caption: caption(j), cover_ms: 1500, video_path, due_at: day.toISOString(), status: 'held', // waits for approval
     }], { prefer: 'resolution=merge-duplicates' })
     console.log(`✓ ${j.slot} ${j.lang} "${j.title}" → ${day.toISOString()} (${(fs.statSync(file).size / 1e6).toFixed(1)} MB)`)
     day = new Date(day.getTime() + 864e5)
