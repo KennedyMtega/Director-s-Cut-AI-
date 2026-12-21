@@ -130,10 +130,14 @@ async function main() {
   const { render } = require('./render-video')
   const plan = JSON.parse(fs.readFileSync(PLAN, 'utf8'))
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rerender-'))
+  const record = (p) => {
+    const item = plan.items.find((x) => x.slot === p.slot)
+    if (item) Object.assign(item, { theme: p.props.theme, quote: plain(p.props.text), byline: [p.props.credit, p.props.meta].filter(Boolean).join(' · '), music: p.props.music, background: p.props.background || null, caption: p.caption })
+  }
   let done = 0
   for (const p of posts) {
     const r = p.row
-    if (r.video_path && r.video_path.endsWith(SUFFIX)) continue
+    if (r.video_path && r.video_path.endsWith(SUFFIX)) { record(p); continue }
     if (r.due_at && Date.parse(r.due_at) - Date.now() < 25 * 60e3) { console.log(`[swap] slot ${p.slot}: due too soon, left as is`); continue }
     const started = Date.now()
     const out = path.join(tmp, `slot-${p.slot}.mp4`)
@@ -148,14 +152,13 @@ async function main() {
     })
     if (!updated.length) { await storage('DELETE', name); console.log(`[swap] slot ${p.slot}: posted meanwhile, kept the old one`); continue }
     if (r.video_path && r.video_path !== name) await storage('DELETE', r.video_path)
-    const item = plan.items.find((x) => x.slot === p.slot)
-    if (item) Object.assign(item, { theme: p.props.theme, quote, byline, music: p.props.music, background: p.props.background || null, caption: p.caption })
-    fs.writeFileSync(PLAN, JSON.stringify(plan, null, 1) + '\n')
+    record(p)
     fs.rmSync(out, { force: true })
     done++
     console.log(`[swap] slot ${p.slot} ${p.lang} #${p.entryId} ${p.props.theme} done in ${Math.round((Date.now() - started) / 1000)}s (${done} so far)`)
   }
   fs.rmSync(tmp, { recursive: true, force: true })
+  fs.writeFileSync(PLAN, JSON.stringify(plan, null, 1) + '\n') // once, at the end (a re-run fills in any swapped earlier)
   console.log(`[swap] finished: ${done} Reels swapped`)
 }
 
