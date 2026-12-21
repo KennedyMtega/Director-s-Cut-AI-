@@ -48,9 +48,10 @@ export async function pauseAll() {
   refresh()
 }
 
+// Voice Reels are left held: each one is approved on its own (Resume) after watching it.
 export async function resumeAll() {
   const db = await admin()
-  await db.from('solitude_reels').update({ status: 'queued' }).eq('status', 'held')
+  await db.from('solitude_reels').update({ status: 'queued' }).eq('status', 'held').neq('series', 'voice')
   await db.rpc('solitude_replan')
   refresh()
 }

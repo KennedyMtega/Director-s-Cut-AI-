@@ -40,6 +40,7 @@ export default async function OverviewPage() {
     ['Instagram numbers (hourly)', fresh('stats', 120), run('stats') ? `last run ${ago(run('stats')!.at)}` : 'no run logged yet'],
     ['Queue', queue.length >= 8, `${queue.length} waiting · quotes until ${until('quotes')} · voice until ${until('voice')}`],
   ]
+  const toApprove = reels.filter((r) => r.series === 'voice' && r.status === 'held').length
   const problems = reels.filter((r) => r.status === 'failed' || (r.status !== 'posted' && r.last_error))
   const lastFail = runs.find((r) => !r.ok)
   const week = queue.filter((r) => r.due_at && Date.parse(r.due_at) < Date.now() + 7 * 864e5)
@@ -67,6 +68,11 @@ export default async function OverviewPage() {
               </li>
             ))}
           </ul>
+          {toApprove > 0 && (
+            <p className="mt-4 rounded border border-sky-900 bg-sky-950/40 p-3 text-xs text-sky-200">
+              {toApprove} voice Reel(s) wait for your approval: <Link href="/admin/solitude?f=voice" className="underline">watch them and press Resume</Link>
+            </p>
+          )}
           {(problems.length > 0 || lastFail) && (
             <div className="mt-4 rounded border border-amber-900 bg-amber-950/40 p-3 text-xs text-amber-200">
               {problems.length > 0 && <p>{problems.length} Reel(s) need a look: <Link href="/admin/solitude?f=problems" className="underline">open Problems</Link></p>}
