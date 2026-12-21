@@ -4,7 +4,9 @@
 //
 // Secrets: COMPOSIO_API_KEY and SOLITUDE_CRON_SECRET (required),
 //          COMPOSIO_CONNECTED_ACCOUNT_ID (optional, pins the Instagram connection).
-// Body {"mode":"check"}: report the Composio connection and the next Reel without posting.
+// Body {"mode":"check"}: report the Composio and Zernio connections and the next Reel without posting.
+// Body {"mode":"xpost"}: send Reels already on Instagram to TikTok + YouTube through Zernio (secret ZERNIO_API_KEY).
+// Body {"mode":"stats"}: refresh Instagram numbers (views, likes, …) and the follower count for the dashboard.
 
 const SB = Deno.env.get('SUPABASE_URL')!
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -17,7 +19,7 @@ const isConnectKey = () => composioKey().startsWith('ck_')
 const IG_USER_ID = '17841477875734146' // @solitude_script
 const IG_USERNAME = 'solitude_script' // the only account this function may post to
 const BUCKET = 'solitude'
-const MIN_GAP_MS = 2 * 3600e3 // never two posts within 2 hours
+const MIN_GAP_MS = 100 * 60e3 // never two posts within 100 minutes
 const TRIES_PER_CONTAINER = 4 // runs (10 min apart) before a stuck upload is started again
 const MAX_TRIES = 12 // runs before a Reel is marked failed and skipped
 
@@ -166,10 +168,128 @@ async function markPosted(reel: Reel, media: Media) {
     posted_at: new Date(igTime(media.timestamp) || Date.now()).toISOString(),
   })
   await replan()
-  // The Reel is on Instagram now; free the space (the free plan has 1 GB). It can be re-rendered any time.
-  await fetch(`${SB}/storage/v1/object/${BUCKET}/${reel.video_path}`, {
-    method: 'DELETE', headers: { apikey: SRK, authorization: `Bearer ${SRK}` },
-  }).catch(() => {})
+  // The Reel is on Instagram now; free the space (the free plan has 1 GB). With Zernio on, the video is kept
+  // until TikTok and YouTube have it (xpost deletes it then).
+  if (!zernioKey()) await deleteVideo(reel.video_path)
+}
+
+const deleteVideo = (path: string) => fetch(`${SB}/storage/v1/object/${BUCKET}/${path}`, {
+  method: 'DELETE', headers: { apikey: SRK, authorization: `Bearer ${SRK}` },
+}).then(() => {}, () => {})
+
+// ---- TikTok + YouTube through Zernio (only accounts connected in the Solitude Zernio workspace) ----
+const ZERNIO = 'https://zernio.com/api/v1'
+const zernioKey = () => Deno.env.get('ZERNIO_API_KEY') ?? ''
+const XPOST_TO = ['tiktok', 'youtube']
+type XState = { state: string; id?: string; status?: string; tries?: number; error?: string; platforms?: Record<string, unknown> }
+
+async function zernio(method: string, route: string, body?: unknown, idem?: string) {
+  const headers: Record<string, string> = { authorization: `Bearer ${zernioKey()}`, 'content-type': 'application/json' }
+  if (idem) headers['idempotency-key'] = idem
+  const res = await fetch(ZERNIO + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+  const text = await res.text()
+  let json: any = null
+  try { json = JSON.parse(text) } catch { /* not JSON */ }
+  if (!res.ok || !json) throw new Error(`Zernio ${method} ${route}: HTTP ${res.status} ${text.slice(0, 300)}`)
+  return json
+}
+
+async function zernioAccounts(): Promise<any[]> {
+  const j = await zernio('GET', '/accounts')
+  const list: any[] = j.accounts ?? j.data ?? (Array.isArray(j) ? j : [])
+  return XPOST_TO.map((p) => list.find((a) => a.platform === p && a.isActive !== false)).filter(Boolean)
+}
+
+async function xpost(check: boolean) {
+  if (!zernioKey()) return { ok: true, xpost: 'off: add the ZERNIO_API_KEY secret in Supabase to turn it on' }
+  const accounts = await zernioAccounts()
+  if (check) return { ok: true, xpost: accounts.map((a) => `${a.platform}=@${a.username ?? a.displayName ?? a._id ?? a.id}`) }
+  if (!accounts.length) throw new Error('Zernio has no connected TikTok or YouTube account')
+
+  // 1. Follow up on Reels handed to Zernio earlier.
+  const followed: unknown[] = []
+  for (const r of await db('GET', 'solitude_reels?select=slot,video_path,xpost&xpost->>state=eq.sent&limit=8')) {
+    const x: XState = r.xpost
+    const post = (await zernio('GET', `/posts/${x.id}`)).post
+    const platforms = Object.fromEntries((post?.platforms ?? []).map((p: any) =>
+      [p.platform, { status: p.status, url: p.platformPostUrl ?? null, error: p.errorMessage ?? null }]))
+    const final = ['published', 'partial', 'failed', 'cancelled'].includes(post?.status)
+    await update(r.slot, { xpost: { ...x, status: post?.status, platforms, state: final ? 'done' : 'sent' } })
+    if (final) await deleteVideo(r.video_path)
+    followed.push({ slot: r.slot, status: post?.status })
+  }
+
+  // 2. Hand the next Reel that is on Instagram (and not yet on TikTok/YouTube) to Zernio.
+  const [r] = await db('GET', 'solitude_reels?select=slot,quote,caption,video_path,xpost&status=eq.posted&or=(xpost.is.null,xpost->>state.eq.retry)&order=posted_at.asc&limit=1')
+  if (!r) return { ok: true, followed }
+  const x: XState = r.xpost ?? { state: 'new' }
+  const url = `${SB}/storage/v1/object/public/${BUCKET}/${r.video_path}`
+  const head = await fetch(url, { method: 'HEAD' })
+  if (!head.ok) {
+    await update(r.slot, { xpost: { state: 'skipped', error: `the video is no longer in storage (HTTP ${head.status})` } })
+    return { ok: true, followed, skipped: r.slot }
+  }
+  const tries = (x.tries ?? 0) + 1
+  try {
+    const title = (firstLine(r.quote).replace(/[<>]/g, '') || 'Solitude Script').slice(0, 88)
+    const j = await zernio('POST', '/posts', {
+      content: r.caption,
+      mediaItems: [{ type: 'video', url }],
+      platforms: accounts.map((a) => ({
+        platform: a.platform, accountId: a._id ?? a.id,
+        ...(a.platform === 'youtube' ? { platformSpecificData: { title: `${title} #Shorts`, visibility: 'public' } } : {}),
+      })),
+      tiktokSettings: {
+        privacy_level: 'PUBLIC_TO_EVERYONE', allow_comment: true, allow_duet: true, allow_stitch: true,
+        content_preview_confirmed: true, express_consent_given: true,
+      },
+      scheduledFor: new Date(Date.now() + 60e3).toISOString(), timezone: 'UTC',
+    }, `solitude-${r.slot}-${tries}`)
+    const post = j.post ?? j
+    await update(r.slot, { xpost: { state: 'sent', id: post._id ?? post.id, status: post.status, tries } })
+    return { ok: true, followed, sent: r.slot }
+  } catch (e) {
+    await update(r.slot, { xpost: { state: tries >= 3 ? 'failed' : 'retry', tries, error: errText(e) } })
+    if (tries >= 3) await deleteVideo(r.video_path)
+    throw e
+  }
+}
+
+// ---- Instagram numbers for the dashboard ----
+const rest = (route: string, method: string, body: unknown, prefer: string) => fetch(`${SB}/rest/v1/${route}`, {
+  method, headers: { apikey: SRK, authorization: `Bearer ${SRK}`, 'content-type': 'application/json', prefer },
+  body: body === undefined ? undefined : JSON.stringify(body),
+}).then(() => {}, () => {})
+
+async function stats() {
+  const rows = await db('GET', 'solitude_reels?select=slot,media_id&status=eq.posted&media_id=not.is.null&order=stats_at.asc.nullsfirst&limit=12')
+  const { account } = await findAccount()
+  let n = 0
+  for (const r of rows) {
+    let m: any = null
+    try {
+      m = await tool('INSTAGRAM_GET_IG_MEDIA', { ig_media_id: r.media_id, fields: 'like_count,comments_count,thumbnail_url,insights.metric(views,reach,saved,shares)' }, account)
+    } catch {
+      m = await tool('INSTAGRAM_GET_IG_MEDIA', { ig_media_id: r.media_id, fields: 'like_count,comments_count,thumbnail_url' }, account).catch(() => null)
+    }
+    const ins: Record<string, number> = {}
+    for (const i of m?.insights?.data ?? []) ins[i.name] = i.values?.[0]?.value ?? i.total_value?.value
+    await update(r.slot, {
+      stats_at: new Date().toISOString(),
+      ...(m ? { stats: { likes: m.like_count ?? null, comments: m.comments_count ?? null, views: ins.views ?? null, reach: ins.reach ?? null, saves: ins.saved ?? null, shares: ins.shares ?? null, thumb: m.thumbnail_url ?? null } } : {}),
+    })
+    if (m) n++
+  }
+  let followers: number | null = null
+  try {
+    const u = await tool('INSTAGRAM_GET_USER_INFO', { ig_user_id: IG_USER_ID, fields: 'followers_count,media_count' }, account)
+    followers = u?.followers_count ?? null
+    if (followers !== null) {
+      await rest('solitude_state', 'POST', { key: `followers:${new Date().toISOString().slice(0, 10)}`, value: { followers, media: u?.media_count ?? null }, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates')
+    }
+  } catch { /* follower count is optional */ }
+  await rest(`solitude_runs?at=lt.${new Date(Date.now() - 4 * 864e5).toISOString()}`, 'DELETE', undefined, 'return=minimal')
+  return { ok: true, stats: n, of: rows.length, followers }
 }
 
 async function publish(reel: Reel, account: string) {
@@ -191,7 +311,7 @@ async function failed(reel: Reel, e: unknown, restartUpload: boolean) {
 }
 
 async function run(check: boolean) {
-  const [reel]: Reel[] = await db('GET', 'solitude_reels?select=*&status=in.(queued,processing)&order=slot.asc&limit=1')
+  const [reel]: Reel[] = await db('GET', 'solitude_reels?select=*&status=in.(queued,processing)&order=due_at.asc.nullslast,slot.asc&limit=1')
   if (!reel) return { ok: true, done: 'every Reel is posted' }
   const now = Date.now()
   if (!check && reel.status === 'queued' && (!reel.due_at || Date.parse(reel.due_at) > now)) {
@@ -266,12 +386,21 @@ Deno.serve(async (req) => {
   const secret = Deno.env.get('SOLITUDE_CRON_SECRET')
   if (!secret || req.headers.get('x-solitude-secret') !== secret) return new Response('forbidden', { status: 403 })
   const { mode } = await req.json().catch(() => ({}))
+  const name = mode === 'xpost' || mode === 'stats' || mode === 'check' ? mode : 'post'
+  // Every run is logged for the dashboard's health panel (kept 4 days).
+  const log = (ok: boolean, note: unknown) =>
+    rest('solitude_runs', 'POST', { mode: name, ok, note: JSON.stringify(note).slice(0, 600) }, 'return=minimal')
   try {
-    const result = await run(mode === 'check')
+    const result = name === 'xpost' ? await xpost(false)
+      : name === 'stats' ? await stats()
+        : name === 'check' ? { post: await run(true), xpost: await xpost(true).catch((e) => errText(e)) }
+          : await run(false)
     console.log(JSON.stringify(result))
+    await log(true, result)
     return Response.json(result)
   } catch (e) {
     console.error(errText(e))
+    await log(false, errText(e))
     return Response.json({ ok: false, error: errText(e) }, { status: 500 })
   }
 })

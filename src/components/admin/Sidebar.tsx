@@ -3,21 +3,14 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import {
-  LayoutDashboard, FileVideo, BarChart2, Settings,
-  TrendingUp, LogOut, Library, Menu, X, CalendarClock,
-} from 'lucide-react'
+import { LayoutDashboard, BarChart2, LogOut, Menu, X, CalendarClock } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 
 const NAV_ITEMS = [
-  { href: '/admin/dashboard',    label: 'Dashboard',    icon: LayoutDashboard },
-  { href: '/admin/solitude',     label: 'Solitude Reels', icon: CalendarClock },
-  { href: '/admin/content',      label: 'Content',      icon: FileVideo },
-  { href: '/admin/overlays',     label: 'Overlays',     icon: Library },
-  { href: '/admin/analytics',    label: 'Analytics',    icon: BarChart2 },
-  { href: '/admin/settings',     label: 'Settings',     icon: Settings },
-  { href: '/admin/monetization', label: 'Monetization', icon: TrendingUp },
+  { href: '/admin/dashboard', label: 'Overview',  icon: LayoutDashboard },
+  { href: '/admin/solitude',  label: 'Content',   icon: CalendarClock },
+  { href: '/admin/analytics', label: 'Analytics', icon: BarChart2 },
 ]
 
 export function Sidebar() {
@@ -37,7 +30,7 @@ export function Sidebar() {
         <h1 className="text-white font-light tracking-[0.3em] uppercase" style={{ fontSize: 'var(--text-fluid-xs)' }}>
           Solitude Script
         </h1>
-        <p className="text-zinc-600 mt-1" style={{ fontSize: 'var(--text-fluid-xs)' }}>Director's Cut AI</p>
+        <p className="text-zinc-600 mt-1" style={{ fontSize: 'var(--text-fluid-xs)' }}>Autopilot · IG · TikTok · YouTube</p>
       </div>
 
       <nav className="flex-1 p-3 space-y-0.5">

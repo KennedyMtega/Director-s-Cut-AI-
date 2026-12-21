@@ -42,3 +42,6 @@ next-env.d.ts
 
 # never commit env values
 vercel-env-import.txt
+
+# voice-batch.js temporary audio
+solitude-autopilot/public/voice/
