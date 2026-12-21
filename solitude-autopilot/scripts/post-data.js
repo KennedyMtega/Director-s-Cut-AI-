@@ -35,10 +35,35 @@ const TAGS = {
   mountains: ['Milima', 'Mountains'],
 }
 
+// No fixed flourish lines ("From the heart", "Wisdom of the elders"): they repeated on every post.
 const KIND_DEFAULTS = {
-  original: { credit: { sw: 'Kutoka moyoni', en: 'From the heart' }, meta: '' },
-  methali: { credit: { sw: 'Methali ya Kiswahili', en: 'Swahili proverb' }, meta: { sw: 'Hekima ya wahenga', en: 'Wisdom of the elders' } },
+  original: { credit: '', meta: '' },
+  methali: { credit: { sw: 'Methali ya Kiswahili', en: 'Swahili proverb' }, meta: '' },
 }
+
+// Uniqueness layer (data/unique.json): replacement quotes, one closing line per post, and one
+// music track per entry (data/music.json, made by scripts/fetch-music.js), so nothing repeats
+// between two posts in the same language.
+const UNIQUE = require('../data/unique.json')
+const MUSIC_MAP = path.join(ROOT, 'data', 'music.json')
+const TRACKS = fs.existsSync(MUSIC_MAP) ? JSON.parse(fs.readFileSync(MUSIC_MAP, 'utf8')) : {}
+const POOL = {
+  sw: ['kiswahili', 'maisha', 'hekima', 'motisha', 'tanzania', 'kenya', 'uganda', 'afrikamashariki', 'busara', 'nafsi', 'tafakari', 'mafunzo', 'ukuaji', 'matumaini', 'amani', 'moyo'],
+  en: ['wisdom', 'motivation', 'mindset', 'africa', 'selfgrowth', 'healing', 'reflection', 'innerpeace', 'dailyquotes', 'lifelessons', 'perspective', 'quoteoftheday', 'eastafrica', 'kenya', 'tanzania', 'deepthoughts'],
+}
+const slug = (s) => s.normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+/** Brand tag + the post's topic + two pool tags picked by page number: no two posts share a set. */
+function hashtags(lang, label, page) {
+  const topic = slug(label)
+  const pool = POOL[lang].filter((t) => t !== topic)
+  const a = (page * 3) % pool.length
+  let b = (page * 7 + 5) % pool.length
+  if (b === a) b = (b + 1) % pool.length
+  return ['solitudescript', topic, pool[a], pool[b]].filter(Boolean)
+}
+const iconFor = (line) =>
+  /hifadhi|isome|rudi hapa|kumbuka|save|keep|bookmark|screenshot|hold on|return to|read this|remember|come back/i.test(line) ? 'save'
+    : /mtumie|mwonyeshe|shiriki|mpelekee|mwandikie|mpigie|mtag|mwite|mtaje|send|pass this|share|forward|give this|tag /i.test(line) ? 'send' : 'follow'
 
 const CTAS = {
   sw: [['[Hifadhi] hii kwa siku ngumu.', 'save'], ['[Mtumie] mtu anayehitaji kusikia hili.', 'send'], ['[Fuata] kwa maneno yanayobaki moyoni.', 'follow']],
@@ -110,11 +135,16 @@ function themeFor(slot, text, photos) {
 }
 
 function postFor(slot) {
-  const { entry: e, lang } = entryFor(slot)
+  const { entry: base, lang } = entryFor(slot)
+  const o = UNIQUE.overrides[base.id] || {}
+  // A replaced language takes everything (credit, meta, original text) from the override.
+  const e = o[lang] ? { ...o, id: base.id, kind: o.kind || base.kind, mood: o.mood || base.mood } : base
   const other = lang === 'sw' ? 'en' : 'sw'
   const text = e[lang]
   const bgs = listBackgrounds()
-  const photos = bgs.filter((f) => /^photo-/i.test(f))
+  // Only one photo exists, so the photo look would show the same picture again and again: skip it
+  // until there is one photo per post.
+  const photos = bgs.filter((f) => /^photo-/i.test(f)).length >= 40 ? bgs.filter((f) => /^photo-/i.test(f)) : []
   const inks = bgs.filter((f) => /^ink-/i.test(f))
   const theme = themeFor(slot, text, photos)
   const round = Math.floor(slot / THEMES.length)
@@ -123,8 +153,11 @@ function postFor(slot) {
   const credit = pick(e.credit, lang) || pick(defaults.credit, lang)
   let meta = pick(e.meta, lang) || pick(defaults.meta, lang)
   if (e.kind === 'person' && lang === 'sw' && e.lang0 !== 'sw') meta = meta ? `${meta} · Tafsiri` : 'Tafsiri'
-  const [cta, ctaIcon] = CTAS[lang][slot % 3]
-  const tag = (TAGS[e.tag] || [e.tag, e.tag])[lang === 'sw' ? 0 : 1]
+  const page = Math.floor(slot / 2) + 1
+  const line = (UNIQUE.lines[base.id] || {})[lang]
+  const [cta, ctaIcon] = line ? [line, iconFor(line)] : CTAS[lang][slot % 3]
+  const tag = pick(o.label, lang) || (TAGS[base.tag] || [base.tag, base.tag])[lang === 'sw' ? 0 : 1]
+  const track = TRACKS[base.id]
   const props = {
     theme,
     variant: round + e.id,
@@ -137,26 +170,26 @@ function postFor(slot) {
     index: slot + 1,
     cta,
     ctaIcon,
-    kicker: KICKER[lang],
+    kicker: line ? '' : KICKER[lang], // the old kicker was the same words on every end card
     handle: HANDLE,
     background,
-    music: `${e.mood}${1 + (slot % 3)}.mp3`,
+    music: track ? track.file : `${e.mood}${1 + (slot % 3)}.mp3`,
   }
 
   const plan = buildPlan(props)
   const quote = plain(text)
   const by = [credit, meta].filter(Boolean).join(' · ')
-  const tags = [...HASHTAGS[lang].base, ...HASHTAGS[lang][e.kind]]
+  const tags = line ? hashtags(lang, tag, page) : [...HASHTAGS[lang].base, ...HASHTAGS[lang][e.kind]]
   const caption = [
     `“${quote}”`,
     by ? `— ${by}` : '',
     props.secondary ? `(${props.secondary})` : '',
     '',
-    PROMPTS[lang][e.kind],
+    line ? plain(line) : PROMPTS[lang][e.kind],
     '',
-    ACTIONS[lang],
+    line ? '' : ACTIONS[lang],
     '',
-    MUSIC_CREDIT[lang],
+    track ? `🎵 “${track.title}” — Kevin MacLeod (incompetech.com) · CC BY 4.0` : MUSIC_CREDIT[lang],
     '',
     tags.map((t) => `#${t}`).join(' '),
   ].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n').replace(/\n{3,}/g, '\n\n')
