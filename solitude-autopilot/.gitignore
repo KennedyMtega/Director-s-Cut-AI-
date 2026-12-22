@@ -48,3 +48,7 @@ database.sqlite
 /output/
 /backgrounds/*.mp4
 /backgrounds/*.mov
+
+# story films: scripts, art and audio stay private until release (this repo is public)
+/stories/
+/public/story/
