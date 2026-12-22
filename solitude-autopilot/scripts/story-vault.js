@@ -15,6 +15,8 @@ if (!BASE || !KEY) { console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_K
 const H = { apikey: KEY, authorization: `Bearer ${KEY}` }
 const BUCKET = 'stories'
 const ROOT = path.join(__dirname, '..', 'stories')
+// a fresh address every time: storage caches by address, so after an overwrite the plain one can still serve the old copy
+const read = async (name) => Buffer.from(await (await api(`object/authenticated/${BUCKET}/${name}.tar.gz?fresh=${Date.now()}`)).arrayBuffer())
 
 async function api(p, init = {}) {
   const res = await fetch(`${BASE}/storage/v1/${p}`, { ...init, headers: { ...H, ...(init.headers || {}) } })
@@ -31,9 +33,8 @@ async function privateBucket() {
 async function save(name) {
   await privateBucket()
   const body = execFileSync('tar', ['cz', '--exclude=out', '--exclude=audio/*.wav', '-C', ROOT, name], { maxBuffer: 64e6 })
-  await api(`object/${BUCKET}/${name}.tar.gz`, { method: 'POST', headers: { 'content-type': 'application/gzip', 'x-upsert': 'true' }, body })
-  const back = Buffer.from(await (await api(`object/authenticated/${BUCKET}/${name}.tar.gz`)).arrayBuffer())
-  if (!back.equals(body)) throw new Error('The saved copy does not match')
+  await api(`object/${BUCKET}/${name}.tar.gz`, { method: 'POST', headers: { 'content-type': 'application/gzip', 'cache-control': 'no-cache', 'x-upsert': 'true' }, body })
+  if (!(await read(name)).equals(body)) throw new Error('The saved copy does not match')
   const open = await fetch(`${BASE}/storage/v1/object/public/${BUCKET}/${name}.tar.gz`)
   if (open.ok) throw new Error('The saved copy can be read without a key')
   console.log(`saved ${name}: ${(body.length / 1e6).toFixed(1)} MB, read back identical, not readable without the key`)
@@ -41,7 +42,7 @@ async function save(name) {
 
 async function load(name) {
   if (fs.existsSync(path.join(ROOT, name))) throw new Error(`stories/${name} already exists here`)
-  const body = Buffer.from(await (await api(`object/authenticated/${BUCKET}/${name}.tar.gz`)).arrayBuffer())
+  const body = await read(name)
   fs.mkdirSync(ROOT, { recursive: true })
   execFileSync('tar', ['xz', '-C', ROOT], { input: body })
   console.log(`loaded stories/${name}`)
