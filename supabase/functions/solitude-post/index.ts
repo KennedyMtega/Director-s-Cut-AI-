@@ -9,7 +9,14 @@
 // Body {"mode":"stats"}: refresh Instagram numbers (views, likes, …) and the follower count for the dashboard.
 
 const SB = Deno.env.get('SUPABASE_URL')!
-const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+// The database key: the new secret key (sb_secret_…), which Supabase puts here itself. The old service_role key is only
+// a fallback: an old copy of it is public, so it is being retired.
+const SRK = (() => {
+  try { return String(JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}').default ?? '') } catch { return '' }
+})() || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+// Instagram and TikTok ask for a label on realistic AI audio, and the cloned voice is that. YouTube asks for none when
+// the voice is a clone of the maker's own. Quote Reels have no voice, so they carry no label.
+const needsAiLabel = (r: { series?: string | null }) => r.series === 'voice'
 // COMPOSIO_API_KEY may be a Composio Connect consumer key (ck_…), used through the Connect MCP server,
 // or a project API key, used through the REST API.
 const COMPOSIO_REST = 'https://backend.composio.dev/api/v3.1'
@@ -25,7 +32,7 @@ const MAX_TRIES = 12 // runs before a Reel is marked failed and skipped
 
 type Reel = {
   slot: number; lang: string; theme: string; caption: string; cover_ms: number; video_path: string
-  due_at: string | null; status: string; container_id: string | null; attempts: number
+  due_at: string | null; status: string; container_id: string | null; attempts: number; series?: string | null
 }
 type Media = { id: string; caption?: string; permalink?: string; timestamp?: string; username?: string }
 
@@ -220,7 +227,7 @@ async function xpost(check: boolean) {
   }
 
   // 2. Hand the next Reel that is on Instagram (and not yet on TikTok/YouTube) to Zernio.
-  const [r] = await db('GET', 'solitude_reels?select=slot,quote,caption,video_path,xpost&status=eq.posted&or=(xpost.is.null,xpost->>state.eq.retry)&order=posted_at.asc&limit=1')
+  const [r] = await db('GET', 'solitude_reels?select=slot,series,quote,caption,video_path,xpost&status=eq.posted&or=(xpost.is.null,xpost->>state.eq.retry)&order=posted_at.asc&limit=1')
   if (!r) return { ok: true, followed }
   const x: XState = r.xpost ?? { state: 'new' }
   const url = `${SB}/storage/v1/object/public/${BUCKET}/${r.video_path}`
@@ -242,6 +249,7 @@ async function xpost(check: boolean) {
       tiktokSettings: {
         privacy_level: 'PUBLIC_TO_EVERYONE', allow_comment: true, allow_duet: true, allow_stitch: true,
         content_preview_confirmed: true, express_consent_given: true,
+        ...(needsAiLabel(r) ? { video_made_with_ai: true } : {}),
       },
       scheduledFor: new Date(Date.now() + 60e3).toISOString(), timezone: 'UTC',
     }, `solitude-${r.slot}-${tries}`)
@@ -335,7 +343,7 @@ async function run(check: boolean) {
   if (check) {
     const video = await fetch(videoUrl, { method: 'HEAD' })
     return {
-      ok: true, via: isConnectKey() ? 'Composio Connect' : 'Composio API', account, username: IG_USERNAME, recentPosts: recent.length,
+      ok: true, databaseKey: SRK.startsWith('sb_secret_') ? 'new' : 'old', via: isConnectKey() ? 'Composio Connect' : 'Composio API', account, username: IG_USERNAME, recentPosts: recent.length,
       next: { slot: reel.slot, lang: reel.lang, theme: reel.theme, due_at: reel.due_at, status: reel.status, video: video.status },
     }
   }
@@ -365,7 +373,7 @@ async function run(check: boolean) {
     if (!video.ok) throw new Error(`the video is not in storage yet (HTTP ${video.status}): ${reel.video_path}`)
     const container = await tool('INSTAGRAM_POST_IG_USER_MEDIA', {
       ig_user_id: IG_USER_ID, media_type: 'REELS', video_url: videoUrl, caption: reel.caption,
-      share_to_feed: true, thumb_offset: reel.cover_ms,
+      share_to_feed: true, thumb_offset: reel.cover_ms, ...(needsAiLabel(reel) ? { is_ai_generated: true } : {}),
     }, account)
     await update(reel.slot, { status: 'processing', container_id: container.id, last_error: null })
     reel.status = 'processing'
