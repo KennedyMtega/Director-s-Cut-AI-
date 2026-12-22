@@ -52,3 +52,6 @@ database.sqlite
 # story films: scripts, art and audio stay private until release (this repo is public)
 /stories/
 /public/story/
+
+# The knowledge base lives in the database (scripts/studio.js); local copies stay out of git
+/studio/
