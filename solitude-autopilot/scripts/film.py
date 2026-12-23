@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""The routine work of a story film: one command, one short report. Made to save tokens without giving up a single quality check.
+
+  python3 solitude-autopilot/scripts/film.py voice 3            record all parts, repeat those that differ from the script, choose, cut, check, print the lines with their times
+  python3 solitude-autopilot/scripts/film.py new 3              the starting files of the next chapter, made from the one before
+  python3 solitude-autopilot/scripts/film.py look 3 [12.5,40]   one sheet of pictures (without times: one every 4 seconds)
+  python3 solitude-autopilot/scripts/film.py finish 3           sound, pictures (only what changed), every check, the joined film, one report
+  python3 solitude-autopilot/scripts/film.py save [notes.md]    knowledge notes and the story's working files into the database
+
+Start it once in the background and read only the report: "ok" is fine, "!!" needs work, "--" is worth knowing. Whatever is finished is kept, so the same command
+carries on after a restart. Intended hard changes go into chN.cfg.json as "okJumps": [seconds], so they are not reported again. A new check belongs in here, not in
+a one-off script. Stories live in solitude-autopilot/stories (private, kept in the database); with more than one, add --story=<folder>.
+"""
+import sys, os, re, json, glob, shutil, hashlib, subprocess, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); av = [a for a in sys.argv[1:] if not a.startswith('--story=')]; named = [a[8:] for a in sys.argv[1:] if a.startswith('--story=')]
+have = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(ROOT+'/stories/*/script.txt'))
+if not av or av[0] not in ('voice', 'new', 'look', 'finish', 'save'): print(__doc__); sys.exit(1)
+if not named and len(have) != 1: sys.exit(f'which story? {have or "none here: node solitude-autopilot/scripts/studio.js load-story <name>"}')
+STORY = (named or have)[0]; D = f'{ROOT}/stories/{STORY}'; os.chdir(D); os.environ.update(NODE_USE_ENV_PROXY='1', NODE_NO_WARNINGS='1', OPENBLAS_NUM_THREADS='1'); T0 = time.time()
+J = lambda p: json.load(open(p)); new = lambda *p: max([os.path.getmtime(f) for q in p for f in glob.glob(q)] or [0])
+def run(*c, ok=False):
+    r = subprocess.run([str(x) for x in c], capture_output=True, text=True); o = r.stdout+r.stderr
+    if r.returncode and not ok: print('!! stopped at:', ' '.join(map(str, c))[:160]); print('\n'.join(o.strip().splitlines()[-8:])[:1500]); sys.exit(1)
+    return o
+def ff(*a): return subprocess.run(['ffmpeg', '-v', 'error', *map(str, a)], capture_output=True).stdout
+def pics(p, idx, w=480, h=270, how='format=rgb24'):                                    # chosen frames of a video as numbers
+    import numpy as np
+    return np.frombuffer(ff('-i', p, '-vf', "select='"+'+'.join(f'eq(n,{i})' for i in idx)+f"',{how},scale={w}:{h}:flags=area,format=rgb24", '-vsync', '0', '-f', 'rawvideo', '-'), 'u1').reshape(-1, h, w, 3).astype('f4')
+def stills(n, idx, out, scale):
+    shutil.rmtree(out, ignore_errors=True); o = run('node', 'still.js', f'ch{n}.tsx', f'Ch{n}', ','.join(map(str, idx)), out, scale); return [l for l in o.splitlines() if 'rror' in l][:2]
+def sheet(files, names, out, cols, w):
+    from PIL import Image, ImageDraw
+    h = w*9//16; S = Image.new('RGB', (w*cols, h*-(-len(files)//cols)))
+    for i, (f, s) in enumerate(zip(files, names)): im = (f if not isinstance(f, str) else Image.open(f)).convert('RGB').resize((w, h)); ImageDraw.Draw(im).text((5, 4), s, fill='#fff', stroke_width=2, stroke_fill='#000'); S.paste(im, ((i % cols)*w, (i//cols)*h))
+    S.save(out, quality=88); return out
+
+def voice(n):
+    cfg = f'ch{n}.cfg.json'; G = J(cfg) if os.path.exists(cfg) else {'part': 340, 'takes': '', 'lead': 2.4, 'tempo': .93, 'beats': {}, 'gaps': {}}; json.dump(G, open(cfg, 'w')); good, said, todo = {}, {}, 'all'
+    for tk in 'ABCDE':
+        o = run('node', 'chapter.js', 'voice', n, todo, tk)
+        for m in re.finditer(r'part (\d+) take \w (.*?)(?=\npart |\Z)', o, re.S): k = int(m[1]); said[k] = m[2]; 'exactly the script' in m[2] and good.setdefault(k, tk)
+        bad = [k for k in sorted(said) if k not in good]; todo = ','.join(map(str, bad))
+        if not bad: break
+    if bad: print('!! no exact take for parts', bad); [print(said[k][:900]) for k in bad]; sys.exit(1)
+    G['takes'] = ''.join(good[k] for k in sorted(good)); json.dump(G, open(cfg, 'w')); run('node', 'words.js', *[f'c{n}-p{k}{t}' for k, t in enumerate(G['takes'])]); o = run('node', 'chapter.js', 'timeline', n); print(o.strip()); print('takes', G['takes']); heard = run('python3', 'listen.py', n)
+    print('ok ' if 'chops 0' in heard else '!! ', heard.strip().splitlines()[-1])
+
+def begin(n):
+    p = int(n)-1
+    for a in (f'ch{p}-lib.tsx', f'ch{p}-cues.ts', f'ch{p}.tsx'):
+        b = a.replace(f'ch{p}', f'ch{n}'); os.path.exists(b) or open(b, 'w').write(open(a).read().replace(f'ch{p}', f'ch{n}').replace(f'Ch{p}', f'Ch{n}').replace(f'chapter {p}', f'chapter {n}').replace(f'Chapter {p}', f'Chapter {n}')); print('ready:', b)
+    if not os.path.exists(f'ch{n}.py'): open(f'ch{n}.py', 'w').write(f"# Chapter {n}, the sound. start.py holds the shared tools; every sound sits on a cue.\nN = {n}; exec(open('start.py').read())\n\nm.master(f'{{D}}/audio/ch{{N}}.wav', -14)\n"); print(f'ready: ch{n}.py')
+
+def look(n, times=None):
+    end = J(f'ch{n}.json')['end']; t = [float(x) for x in times.split(',')] if times else [x*4+2. for x in range(int(end//4))]; os.makedirs(f'out/ch{n}', exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp: err = stills(n, [round(x*24) for x in t], tmp+'/s', .5 if len(t) < 13 else .25); f = sorted(glob.glob(tmp+'/s/*.jpeg'), key=lambda p: int(p[:-5].split('-')[-1])); c = 3 if len(t) < 13 else 8; print(*err, D+'/'+sheet(f, [f'{x:g}' for x in sorted(t)], f'out/ch{n}/look.jpg', c, 520 if c == 3 else 240))
+
+def finish(n):
+    import numpy as np
+    sys.path.insert(0, D); from sound import box, SR
+    O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); rep = []; say = lambda good, text: rep.append(('ok  ' if good is True else '--  ' if good is None else '!!  ')+text); G = J(f'ch{n}.cfg.json'); T = J(f'ch{n}.json'); end = round(T['end']*24)/24; total = round(end*24); keep = lambda f, make: open(f).read() if os.path.exists(f) else (lambda x: (open(f, 'w').write(x), x)[1])(make())
+    # cues, then the sound if anything in it is newer
+    cue = f'ch{n}.cues.json'; js = run('npx', 'esbuild', f'ch{n}-cues.ts', '--bundle', '--platform=node', '--loader:.jpg=dataurl', '--log-level=error', f'--outfile={O}/cues.js') and '' or run('node', f'{O}/cues.js')
+    if not os.path.exists(cue) or J(cue) != json.loads(js): open(cue, 'w').write(js)
+    wav = f'audio/ch{n}.wav'; Q = J(cue)
+    if not os.path.exists(f'{O}/sound.txt') or new(wav) < new(f'ch{n}.py', 'sound.py', 'start.py', f'ch{n}.json', cue): x = run('python3', f'ch{n}.py'); open(f'{O}/sound.txt', 'w').write(x)
+    x = open(f'{O}/sound.txt').read(); over = json.loads(re.search(r'per line: (\[.*?\])', x)[1]); lu, pk = map(float, re.search(r'loudness (\S+) LUFS, peak (\S+) dB', x).groups()); w = min(over); say(w >= 11, f'voice above the rest: at least {w} dB (line {over.index(w)})'); say(abs(lu+14) < .3 and pk <= -1.4, f'loudness {lu} LUFS, peak {pk} dB')
+    # pictures: a piece is made again only if it no longer looks like the present code
+    ps = lambda: sorted(p for p in glob.glob(f'{O}/[0-9]*.mp4') if '.tmp.' not in p); at = lambda p: int(os.path.basename(p)[:5]); src = new(f'ch{n}*.tsx', 'ch1-lib.tsx', 'kit.tsx', 'cast.tsx', f'ch{n}.json'); old = [p for p in ps() if new(p) < src]; again = []
+    if old:
+        idx = {p: [i for i in range(at(p), min(at(p)+600, total)) if i % 48 == 24] for p in old}
+        with tempfile.TemporaryDirectory() as tmp:
+            stills(n, sum(idx.values(), []), tmp+'/s', .25); from PIL import Image
+            for p in old:
+                a = pics(p, [i-at(p) for i in idx[p]]); b = np.stack([np.asarray(Image.open(f'{tmp}/s/Ch{n}-{i:04d}.jpeg').convert('RGB').resize((480, 270)), 'f4') for i in idx[p]]); m = min(len(a), len(b)); d = (np.abs(a[:m]-b[:m]).mean(3)[:, :264].reshape(m, 33, 8, 60, 8).mean((2, 4))).max()
+                if len(a) != len(b) or d > float(os.environ.get('STALE', 22)): again.append(at(p)); os.replace(p, p+'.old')
+                else: os.utime(p)
+                os.environ.get('SHOW') and print(p, round(float(d), 1))
+    run('bash', 'parts.sh', f'ch{n}.tsx', f'Ch{n}', f'ch{n}', total); P = ps(); again and say(None, f'pictures made again from {", ".join(f"{a/24:.0f} s" for a in again)}')
+    # every check that needs no thinking, side by side
+    def jumps(p):
+        o = run('python3', 'jumps.py', p); g = lambda k: re.search(k+r': ?(.*)', o)[1]; return [(at(p)/24+float(a), b) for a, b in re.findall(r'([\d.]+)s\((\d+)\)', g('jumps'))], g('frozen').strip()
+    def seam(ab): x, y = pics(ab[0], [at(ab[1])-at(ab[0])-k for k in (3, 2, 1)]), pics(ab[1], [0, 1, 2]); d = lambda a, b: float(np.abs(a-b).mean()); return at(ab[1])/24, d(x[2], y[0]), max(d(x[0], x[1]), d(x[1], x[2]), d(y[0], y[1]), d(y[1], y[2]))
+    def heard(): sha = hashlib.sha1(open(wav, 'rb').read()).hexdigest()[:10]; mp3 = f'{O}/mix.mp3'; ff('-y', '-i', wav, '-ac', '1', '-b:a', '96k', mp3); return keep(f'{O}/heard-{sha}.txt', lambda: run('node', 'heard.js', mp3, f'ch{n}.json'))
+    with ThreadPoolExecutor(3) as ex: ju = ex.map(jumps, P); se = ex.map(seam, zip(P, P[1:])); he = ex.submit(heard); li = ex.submit(run, 'python3', 'listen.py', n); ju, se, he, li = list(ju), list(se), he.result(), li.result()
+    okj = G.get('okJumps', []); hard = [f'{t:.2f}' for j, _ in ju for t, _ in j if not any(abs(t-k) < .06 for k in okj)]; fro = [f'{at(p)/24:.0f}+{f}' for p, (_, f) in zip(P, ju) if f]; say(not hard and not fro, f'pictures: {total} frames'+(f', hard changes at {", ".join(hard)} s' if hard else ', no unplanned hard changes')+(f', frozen: {fro}' if fro else ', nothing frozen')); bad = [f'{t:.0f} s' for t, a, b in se if a > 1.6*b+1]; say(not bad, 'seams between the pieces '+('jump at '+', '.join(bad) if bad else 'are smooth'))
+    say(', 0 heard' in he.replace('script,', ','), 'transcribed: '+he.strip()[:400]); l = li.strip().splitlines()[-1]; st = re.search(r'stalls \d+: (.*?) \|', l)[1]; hush = [Q[k] for k in Q if k.startswith('HUSH')]; hush = [h for q in hush for h in (q if isinstance(q[0], list) else [q])]; w = [q for l_ in T['lines'] for q in l_['words']]
+    free = [x for x in re.findall(r"after '(.*?)' ([\d.]+) s", st) if not any(q['w'].strip('.,!?;:"').lower() == x[0].strip('.,!?;:"').lower() and any(-.2 < h[0]-q['e'] < 1 for h in hush) for q in w)]; say('chops 0' in l and not free, 'voice alone: '+(re.search(r'chops.*?(?= \|)', l)[0])+(f', stalls {free}' if free else ', no stall outside the planned silences'))
+    if os.path.exists(f'audio/ch{n}.put.json'):                                         # is every sound that should be heard really audible at its moment?
+        X = np.frombuffer(ff('-i', wav, '-f', 'f32le', '-ac', '1', '-ar', SR, '-'), 'f4').astype('f8'); e = 10*np.log10(box(X**2, int(.02*SR))+1e-12)[::240]; v = np.percentile(np.concatenate([e[int(l_['s']*200):int(l_['e']*200)] for l_ in T['lines']]), 85); lost = []
+        for t, g, b in J(f'audio/ch{n}.put.json'):
+            i = int(t*200); z, y = e[max(0, i-6):i+100], e[max(0, i-100):max(1, i-16)]
+            if g > -17 and len(z) and z.max()-v < -6 and z.max()-np.median(y) < 3: lost.append(f'{t:.1f}')
+        lost and say(None, f'sounds that hardly come through, at {", ".join(lost[:8])} s')
+    # the joined film and a last look at the finished file
+    ch = [k for k in range(1, int(n)+1) if glob.glob(f'out/ch{k}/[0-9]*.mp4')]; title = J('film.json').get('title', STORY); film = f'out/{title} - opening, chapter{"s 1 to "+str(ch[-1]) if len(ch) > 1 else " 1"}.mp4'
+    if new(film) < max(new(f'out/ch{k}/[0-9]*.mp4', f'audio/ch{k}.wav') for k in ch) or new(film) < new('join.py'): os.environ['LIGHT'] = '1'; run('python3', 'join.py', film, 23, *ch); del os.environ['LIGHT']
+    S = json.loads(run('ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,nb_frames,duration', '-of', 'json', film))['streams']; V, A = (next(s for s in S if s['codec_type'] == k) for k in ('video', 'audio')); start = int(V['nb_frames'])-total; err = subprocess.run(['ffmpeg', '-v', 'error', '-i', film, '-f', 'null', '-'], capture_output=True, text=True).stderr.strip()
+    pick = [int(total*k) for k in (.2, .5, .8)]; true = 'zscale=matrixin=709:rangein=limited:primariesin=709:transferin=709:matrix=gbr:range=full:primaries=709:transfer=709,format=gbrp'
+    with tempfile.TemporaryDirectory() as tmp: stills(n, pick, tmp+'/s', .25); from PIL import Image; b = np.stack([np.asarray(Image.open(f'{tmp}/s/Ch{n}-{i:04d}.jpeg').convert('RGB').resize((480, 270)), 'f4') for i in pick])
+    off = np.abs((pics(film, [start+i for i in pick], how=true)-b).mean((1, 2))).max(); gap = abs(float(V['duration'])-float(A['duration'])); say(not err and gap < .06 and off < 2, f'film: {int(V["nb_frames"])} frames, '+('decodes' if not err else 'DAMAGED: '+err[:120])+f', sound and picture differ by {gap*1000:.0f} ms, colours off by {off:.1f} of 255')
+    idx = [int(i) for i in np.linspace(6, total-6, 64)]; fr = [f for p in P for f in pics(p, [i-at(p) for i in idx if at(p) <= i < at(p)+600], 240, 135)]; from PIL import Image; sheet([Image.fromarray(f.astype('u1')) for f in fr], [f'{i/24:.0f}' for i in idx], f'{O}/sheet.jpg', 8, 240)
+    sec = float(V['duration']); head = f'CHAPTER {n}: {end:.1f} s, starts at {int(start/24//60)}:{start/24%60:04.1f} | film {int(sec//60)}:{sec%60:04.1f}, {os.path.getsize(film)/1e6:.0f} MB | took {(time.time()-T0)/60:.1f} min'; txt = '\n'.join([head]+sorted(rep, key=lambda r: '!-o'.index(r[0]))+[f'film  {D}/{film}', f'sheet {D}/{O}/sheet.jpg']); open(f'{O}/report.txt', 'w').write(txt); print(txt); sys.exit(any(r[0] == '!' for r in rep))
+
+def save(notes=None): notes and print(run('node', '../../scripts/studio.js', 'push', os.path.join(ROOT, 'studio', os.path.basename(notes))).strip().splitlines()[-1]); print(run('node', '../../scripts/studio.js', 'save-story', STORY).strip().splitlines()[-1])
+{'voice': voice, 'new': begin, 'look': look, 'finish': finish, 'save': save}[av[0]](*av[1:])

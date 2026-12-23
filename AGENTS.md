@@ -9,7 +9,20 @@ This version has breaking changes — APIs, conventions, and file structure may 
 Everything already decided or learned about Solitude content (voice, look, sound, story rules, platform rules, how the
 posting system works, past mistakes) is in the database, not in this public repo. Before any Solitude work, run
 
-    node solitude-autopilot/scripts/studio.js read
+    node solitude-autopilot/scripts/studio.js read start
 
+then `read <area>` for the work at hand only (brand, voice, look, sound, story, film, platform, posting, how-to, later),
 and keep to it. Afterwards, add what you learned with `studio.js push <file.md>` (the format is at the top of the script).
 Nothing from the knowledge base, no unreleased story and no voice recording may be committed here.
+
+# Solitude Script: spend tokens only where thinking is needed
+
+Kennedy pays for every token. Quality stays professional; the routine around it is done by scripts, not by a model.
+
+- Story films: `python3 solitude-autopilot/scripts/film.py voice | new | look | finish | save` (the top of the file explains
+  each). One run does the sound, the rendering, every quality check and the joining, and ends in one short report.
+- Quote and voice Reels: the other scripts in `solitude-autopilot/scripts`; posting runs by itself in Supabase.
+- Start a long job once in the background, and read its report when it is done. Never ask in between how far it is.
+- Work only on what a report marks with `!!`. Never skip its checks: they are the quality standard.
+- One sheet of pictures instead of many single ones, one script instead of many commands, short replies.
+- Done the same thing by hand twice, or learned a new check? Put it into the script in the same session and commit it.
