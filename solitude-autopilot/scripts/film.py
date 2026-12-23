@@ -59,7 +59,7 @@ def look(n, times=None):
 def finish(n):
     import numpy as np
     sys.path.insert(0, D); from sound import box, SR
-    O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); rep = []; say = lambda good, text: rep.append(('ok  ' if good is True else '--  ' if good is None else '!!  ')+text); G = J(f'ch{n}.cfg.json'); T = J(f'ch{n}.json'); end = round(T['end']*24)/24; total = round(end*24); keep = lambda f, make: open(f).read() if os.path.exists(f) else (lambda x: (open(f, 'w').write(x), x)[1])(make())
+    O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); rep = []; say = lambda good, text: rep.append(('--  ' if good is None else 'ok  ' if good else '!!  ')+text); G = J(f'ch{n}.cfg.json'); T = J(f'ch{n}.json'); end = round(T['end']*24)/24; total = round(end*24); keep = lambda f, make: open(f).read() if os.path.exists(f) else (lambda x: (open(f, 'w').write(x), x)[1])(make())
     # cues, then the sound if anything in it is newer
     cue = f'ch{n}.cues.json'; js = run('npx', 'esbuild', f'ch{n}-cues.ts', '--bundle', '--platform=node', '--loader:.jpg=dataurl', '--log-level=error', f'--outfile={O}/cues.js') and '' or run('node', f'{O}/cues.js')
     if not os.path.exists(cue) or J(cue) != json.loads(js): open(cue, 'w').write(js)
@@ -89,8 +89,8 @@ def finish(n):
     free = [x for x in re.findall(r"after '(.*?)' ([\d.]+) s", st) if not any(q['w'].strip('.,!?;:"').lower() == x[0].strip('.,!?;:"').lower() and any(-.2 < h[0]-q['e'] < 1 for h in hush) for q in w)]; say('chops 0' in l and not free, 'voice alone: '+(re.search(r'chops.*?(?= \|)', l)[0])+(f', stalls {free}' if free else ', no stall outside the planned silences'))
     if os.path.exists(f'audio/ch{n}.put.json'):                                         # is every sound that should be heard really audible at its moment?
         X = np.frombuffer(ff('-i', wav, '-f', 'f32le', '-ac', '1', '-ar', SR, '-'), 'f4').astype('f8'); e = 10*np.log10(box(X**2, int(.02*SR))+1e-12)[::240]; v = np.percentile(np.concatenate([e[int(l_['s']*200):int(l_['e']*200)] for l_ in T['lines']]), 85); lost = []
-        for t, g, b in J(f'audio/ch{n}.put.json'):
-            i = int(t*200); z, y = e[max(0, i-6):i+100], e[max(0, i-100):max(1, i-16)]
+        for t, g, b, long in J(f'audio/ch{n}.put.json'):
+            i = int(t*200); z, y = e[max(0, i-6):i+int(200*min(2.5, max(.5, long)))], e[max(0, i-100):max(1, i-16)]
             if g > -17 and len(z) and z.max()-v < -6 and z.max()-np.median(y) < 3: lost.append(f'{t:.1f}')
         lost and say(None, f'sounds that hardly come through, at {", ".join(lost[:8])} s')
     # the joined film and a last look at the finished file
