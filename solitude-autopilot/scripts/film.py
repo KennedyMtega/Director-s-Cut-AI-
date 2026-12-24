@@ -68,13 +68,13 @@ def brief(n):
     print('\nstart.py:'); print('\n'.join(l[:170] for l in open('start.py').read().split('\n') if l and not l.startswith(('from', 'T =')))); fx = J('film.json').get('sfx', {}); print('\nsounds made so far:', ', '.join(fx) if isinstance(fx, dict) else fx)
 
 def voice(n):
-    cfg = f'ch{n}.cfg.json'; G = J(cfg) if os.path.exists(cfg) else {'part': 340, 'takes': '', 'lead': 2.4, 'tempo': .93, 'beats': {}, 'gaps': {}}; json.dump(G, open(cfg, 'w')); good, said, todo = {}, {}, 'all'
+    seen = {}; cfg = f'ch{n}.cfg.json'; G = J(cfg) if os.path.exists(cfg) else {'part': 340, 'takes': '', 'lead': 2.4, 'tempo': .93, 'beats': {}, 'gaps': {}}; json.dump(G, open(cfg, 'w')); good, said, todo = {}, {}, 'all'
     for tk in 'ABCDE':
         o = run('node', 'chapter.js', 'voice', n, todo, tk)
         for m in re.finditer(r'part (\d+) take \w (.*?)(?=\npart |\Z)', o, re.S): k = int(m[1]); said[k] = m[2]; 'exactly the script' in m[2] and good.setdefault(k, tk)
-        bad = [k for k in sorted(said) if k not in good]; todo = ','.join(map(str, bad))
-        if not bad: break
-    if bad: print('!! no exact take for parts', bad); [print(said[k][:900]) for k in bad]; sys.exit(1)
+        bad = [k for k in sorted(said) if k not in good]; twice = [k for k in bad if (x := said[k].split('DIFFERENT: ')[-1].strip()) in seen.setdefault(k, set()) or seen[k].add(x)]; todo = ','.join(map(str, bad))
+        if not bad or twice: break
+    if bad: print('!! no exact take for parts', bad); [print(said[k][:400]) for k in bad]; twice and print('the same difference twice: probably only spelling. If it sounds the same, add it to ONE in numbers.js; the transcripts are kept.'); sys.exit(1)
     G['takes'] = ''.join(good[k] for k in sorted(good)); json.dump(G, open(cfg, 'w')); run('node', 'words.js', *[f'c{n}-p{k}{t}' for k, t in enumerate(G['takes'])]); o = run('node', 'chapter.js', 'timeline', n); print(o.strip()); print('takes', G['takes']); heard = run('python3', 'listen.py', n)
     print('ok ' if 'chops 0' in heard else '!! ', heard.strip().splitlines()[-1])
 
