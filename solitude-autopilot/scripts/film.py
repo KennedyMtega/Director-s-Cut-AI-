@@ -87,7 +87,7 @@ def begin(n):
 def cues(n, show=True):
     O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); cue = f'ch{n}.cues.json'; run('npx', 'esbuild', f'ch{n}-cues.ts', '--bundle', '--platform=node', '--loader:.jpg=dataurl', '--log-level=error', f'--outfile={O}/cues.js'); js = run('node', f'{O}/cues.js')
     if not os.path.exists(cue) or J(cue) != json.loads(js): open(cue, 'w').write(js)
-    f = lambda v: f'{v:.2f}'.rstrip('0').rstrip('.') if isinstance(v, (int, float)) else '['+' '.join(map(f, v))+']' if isinstance(v, list) else ' '.join(f'{k} {f(x)}' for k, x in v.items()); show and [print(f'{k}: {f(v if not isinstance(v, list) or len(v) < 60 else v[:12])}'+('' if not isinstance(v, list) or len(v) < 60 else f' ... {len(v)} in all')) for k, v in J(cue).items()]
+    f = lambda v: v if isinstance(v, str) else f'{v:.2f}'.rstrip('0').rstrip('.') if isinstance(v, (int, float)) else '['+' '.join(map(f, v))+']' if isinstance(v, list) else ' '.join(f'{k} {f(x)}' for k, x in v.items()); show and [print(f'{k}: {f(v if not isinstance(v, list) or len(v) < 60 else v[:12])}'+('' if not isinstance(v, list) or len(v) < 60 else f' ... {len(v)} in all')) for k, v in J(cue).items()]
 
 def hits(*names):
     import numpy as np
