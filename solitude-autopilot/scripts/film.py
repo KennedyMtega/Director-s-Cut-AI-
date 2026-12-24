@@ -7,7 +7,7 @@
   python3 solitude-autopilot/scripts/film.py look 3 [12.5,40]   one sheet of pictures (without times: one every 4 seconds)
   python3 solitude-autopilot/scripts/film.py cues 3             the times of all cues, for the sound (written to chN.cues.json as well)
   python3 solitude-autopilot/scripts/film.py hits [frog wet]    where inside a recorded sound its single hits are, how long each is and how high it sounds
-  python3 solitude-autopilot/scripts/film.py test 3 [40-60]     a small quick version: finds sudden changes and stuck pictures before the long rendering, and shows only those moments
+  python3 solitude-autopilot/scripts/film.py test 3 [40-60 80-82]  a small quick version: finds sudden changes and stuck pictures before the long rendering, and shows only those moments
   python3 solitude-autopilot/scripts/film.py strip 3 35-37 45-47  movements and transitions at a glance, eight pictures each, taken from the last whole test
   python3 solitude-autopilot/scripts/film.py finish 3           sound, pictures (only what changed), every check, the joined film, one report
   python3 solitude-autopilot/scripts/film.py save [notes.md]    knowledge notes and the story's working files into the database
@@ -68,7 +68,7 @@ def brief(n):
     print('\nstart.py:'); print('\n'.join(l[:170] for l in open('start.py').read().split('\n') if l and not l.startswith(('from', 'T =')))); fx = J('film.json').get('sfx', {}); print('\nsounds made so far:', ', '.join(fx) if isinstance(fx, dict) else fx)
 
 def voice(n):
-    seen = {}; cfg = f'ch{n}.cfg.json'; G = J(cfg) if os.path.exists(cfg) else {'part': 340, 'takes': '', 'lead': 2.4, 'tempo': .93, 'beats': {}, 'gaps': {}}; json.dump(G, open(cfg, 'w')); good, said, todo = {}, {}, 'all'
+    seen = {}; cfg = f'ch{n}.cfg.json'; G = {'part': 340, 'takes': '', 'lead': 2.4, 'tempo': .93, 'beats': {}, 'gaps': {}, **(J(cfg) if os.path.exists(cfg) else {})}; json.dump(G, open(cfg, 'w')); good, said, todo = {}, {}, 'all'
     for tk in 'ABCDE':
         o = run('node', 'chapter.js', 'voice', n, todo, tk)
         for m in re.finditer(r'part (\d+) take \w (.*?)(?=\npart |\Z)', o, re.S): k = int(m[1]); said[k] = m[2]; 'exactly the script' in m[2] and good.setdefault(k, tk)
@@ -91,6 +91,7 @@ def cues(n, show=True):
 
 def hits(*names):
     import numpy as np
+    any(not os.path.exists(f'audio/sfx-{k}.mp3') for k in J('film.json')['sfx']) and run('node', 'chapter.js', 'sfx')                              # sounds that are in the list but not made yet
     sys.path.insert(0, D); from sound import fx, box, SR
     for k in names or J('film.json')['sfx']:
         x = fx(k); e = 20*np.log10(np.sqrt(box(x**2, int(.02*SR)))+1e-6)[::240]; on = np.flatnonzero(e > max(e.max()-24, np.percentile(e, 15)+6)); cut = np.flatnonzero(np.diff(on) > 12); out = []
@@ -104,12 +105,18 @@ def look(n, times=None):
     end = J(f'ch{n}.json')['end']; t = [float(x) for x in times.split(',')] if times else [x*4+2. for x in range(int(end//4))]; os.makedirs(f'out/ch{n}', exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp: err = stills(n, [round(x*24) for x in t], tmp+'/s', .5 if len(t) < 25 else .25); f = sorted(glob.glob(tmp+'/s/*.jpeg'), key=lambda p: int(p[:-5].split('-')[-1])); c = 3 if len(t) < 13 else 4 if len(t) < 25 else 8; print(*err, D+'/'+sheet(f, [f'{x:g}' for x in sorted(t)], f'out/ch{n}/look.jpg', c, {3: 520, 4: 480, 8: 240}[c]))
 
-def test(n, part=''):
-    T = J(f'ch{n}.json'); total = round(T['end']*24); a, b = [round(float(x)*24) for x in part.split('-')] if part else (0, total-1); ok = J(f'ch{n}.cfg.json').get('okJumps', []); O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); cut = [a+(b-a+1)*k//3 for k in range(4)]
-    with ThreadPoolExecutor(3) as ex: list(ex.map(lambda k: run('node', 'play.js', f'ch{n}.tsx', f'Ch{n}', f'{O}/test-{k}.mp4', f'{cut[k]}-{cut[k+1]-1}', .25, 24), range(3)))
-    V = f'{O}/test{"-part" if part else ""}.mp4'; open(f'{O}/test.txt', 'w').write(''.join(f"file 'test-{k}.mp4'\n" for k in range(3))); ff('-y', '-f', 'concat', '-i', f'{O}/test.txt', '-c', 'copy', V); o = run('python3', 'jumps.py', V); g = lambda k: re.search(k+r': ?(.*)', o)[1].strip()
-    J_ = [a/24+float(x) for x in re.findall(r'([\d.]+)s\(', g('jumps'))]; J_ = [t for t in J_ if not any(abs(t-k) < .06 for k in ok)]; print(f'{b-a+1} frames | sudden changes at', ', '.join(f'{t:.2f}' for t in J_) or 'none', '| stuck:', g('frozen') or 'nothing')
-    if J_: from PIL import Image; w = [round(t*24)-a+d for t in J_[:10] for d in (-2, -1, 0, 1)]; w = sorted({min(b-a, max(0, x)) for x in w}); fr = pics(V, w); print(D+'/'+sheet([Image.fromarray(f.astype('u1')) for f in fr], [f'{(a+x)/24:.2f}' for x in w], f'{O}/jumps.jpg', 4, 400))
+def test(n, *parts):                                                                      # the whole chapter, or only the seconds that were changed: test 5 53-62 80-82
+    from PIL import Image
+    T = J(f'ch{n}.json'); total = round(T['end']*24); ok = J(f'ch{n}.cfg.json').get('okJumps', []); O = f'out/ch{n}'; os.makedirs(O, exist_ok=True); span = [[min(total-1, round(float(x)*24)) for x in p.split('-')] for p in parts]; cut = [total*k//3 for k in range(4)]
+    jobs = [(f'{O}/part-{k}.mp4', a, b) for k, (a, b) in enumerate(span)] or [(f'{O}/test-{k}.mp4', cut[k], cut[k+1]-1) for k in range(3)]
+    with ThreadPoolExecutor(3) as ex: list(ex.map(lambda j: run('node', 'play.js', f'ch{n}.tsx', f'Ch{n}', j[0], f'{j[1]}-{j[2]}', .25, 24), jobs))
+    if not parts: open(f'{O}/test.txt', 'w').write(''.join(f"file 'test-{k}.mp4'\n" for k in range(3))); ff('-y', '-f', 'concat', '-i', f'{O}/test.txt', '-c', 'copy', f'{O}/test.mp4'); jobs = [(f'{O}/test.mp4', 0, total-1)]
+    P, L = [], []
+    for V, a, b in jobs:
+        o = run('python3', 'jumps.py', V); g = lambda k: re.search(k+r': ?(.*)', o)[1].strip(); at = [a/24+float(x) for x in re.findall(r'([\d.]+)s\(', g('jumps'))]; at = [t for t in at if not any(abs(t-k) < .06 for k in ok)]
+        print(f'{a/24:.1f}-{(b+1)/24:.1f} s | sudden changes at', ', '.join(f'{t:.2f}' for t in at) or 'none', '| stuck:', re.sub(r'[\d.]+', lambda q: f'{a/24+float(q[0]):.2f}', g('frozen')) or 'nothing')
+        w = sorted({min(b-a, max(0, round(t*24)-a+d)) for t in at[:10] for d in (-2, -1, 0, 1)}); P += [Image.fromarray(f.astype('u1')) for f in (pics(V, w) if w else [])]; L += [f'{(a+x)/24:.2f}' for x in w]
+    if P: print(D+'/'+sheet(P, L, f'{O}/jumps.jpg', 4, 400))
 
 def strip(n, *spans):                                                                    # movements at a glance, from the last test video: eight pictures per span, nothing is rendered
     from PIL import Image
