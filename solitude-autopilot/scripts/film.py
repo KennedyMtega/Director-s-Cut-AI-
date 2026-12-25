@@ -4,7 +4,10 @@
   python3 solitude-autopilot/scripts/film.py brief 3            read this instead of the files: the chapter's shots and lines with their times, its storyboard on one sheet, every drawing and sound tool
   python3 solitude-autopilot/scripts/film.py voice 3            record all parts, repeat those that differ from the script, choose, cut, check, print the lines with their times
   python3 solitude-autopilot/scripts/film.py new 3              the starting files of the next chapter, made from the one before
-  python3 solitude-autopilot/scripts/film.py look 3 [12.5,40]   one sheet of pictures (without times: one every 4 seconds)
+  python3 solitude-autopilot/scripts/film.py look 3 [12.5,40]   one sheet of pictures (without times: one every 4 seconds); after the times, if wanted: columns, width of one picture, scale (look 8 1,2,3 2 900 0.8)
+  python3 solitude-autopilot/scripts/film.py fig ch8-t.tsx Ch8t 0,1,2 [columns] [scale]   test pictures of figures from a small file of their own
+  python3 solitude-autopilot/scripts/film.py moves 3 ch3-a.tsx  every moment in a drawing file when something moves and the voice does not name it: for the sound
+  python3 solitude-autopilot/scripts/film.py levels 3 door=32.7 coin=163.4   how far these sounds stand out in the finished mix, and where it is almost silent
   python3 solitude-autopilot/scripts/film.py cues 3             the times of all cues, for the sound (written to chN.cues.json as well)
   python3 solitude-autopilot/scripts/film.py hits [frog wet]    where inside a recorded sound its single hits are, how long each is and how high it sounds
   python3 solitude-autopilot/scripts/film.py test 3 [40-60 80-82]  a small quick version: finds sudden changes and stuck pictures before the long rendering, and shows only those moments
@@ -20,7 +23,7 @@ import sys, os, re, json, glob, shutil, hashlib, subprocess, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); av = [a for a in sys.argv[1:] if not a.startswith('--story=')]; named = [a[8:] for a in sys.argv[1:] if a.startswith('--story=')]
 have = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(ROOT+'/stories/*/script.txt'))
-if not av or av[0] not in ('brief', 'voice', 'new', 'cues', 'hits', 'look', 'test', 'strip', 'finish', 'save'): print(__doc__); sys.exit(1)
+if not av or av[0] not in ('brief', 'voice', 'new', 'cues', 'hits', 'look', 'fig', 'moves', 'levels', 'test', 'strip', 'finish', 'save'): print(__doc__); sys.exit(1)
 if not named and len(have) != 1: sys.exit(f'which story? {have or "none here: node solitude-autopilot/scripts/studio.js load-story <name>"}')
 STORY = (named or have)[0]; D = f'{ROOT}/stories/{STORY}'; os.chdir(D); os.environ.update(NODE_USE_ENV_PROXY='1', NODE_NO_WARNINGS='1', OPENBLAS_NUM_THREADS='1'); T0 = time.time()
 J = lambda p: json.load(open(p)); new = lambda *p: max([os.path.getmtime(f) for q in p for f in glob.glob(q)] or [0])
@@ -101,9 +104,33 @@ def hits(*names):
             out.append(f'{a/200:.2f}-{(b+1)/200:.2f}{"" if e[a:b+1].max() > e.max()-8 else " quiet"}{tone}')
         print(f'{k} ({len(x)/SR:.1f} s): '+', '.join(out[:16]))
 
-def look(n, times=None):
+def look(n, times=None, cols=None, w=None, scale=None):
     end = J(f'ch{n}.json')['end']; t = [float(x) for x in times.split(',')] if times else [x*4+2. for x in range(int(end//4))]; os.makedirs(f'out/ch{n}', exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp: err = stills(n, [round(x*24) for x in t], tmp+'/s', .5 if len(t) < 25 else .25); f = sorted(glob.glob(tmp+'/s/*.jpeg'), key=lambda p: int(p[:-5].split('-')[-1])); c = 3 if len(t) < 13 else 4 if len(t) < 25 else 8; print(*err, D+'/'+sheet(f, [f'{x:g}' for x in sorted(t)], f'out/ch{n}/look.jpg', c, {3: 520, 4: 480, 8: 240}[c]))
+    c = int(cols or (3 if len(t) < 13 else 4 if len(t) < 25 else 8)); w = int(w or {3: 520, 4: 480, 8: 240}.get(c, 1920//c))
+    with tempfile.TemporaryDirectory() as tmp: err = stills(n, [round(x*24) for x in t], tmp+'/s', float(scale or (.5 if len(t) < 25 else .25))); f = sorted(glob.glob(tmp+'/s/*.jpeg'), key=lambda p: int(p[:-5].split('-')[-1])); print(*err, D+'/'+sheet(f, [f'{int(p[:-5].split("-")[-1])/24:.2f}' for p in f], f'out/ch{n}/look.jpg', c, w))
+
+def fig(entry, comp, frames, cols=1, scale=.6):                                          # figures alone, from a small test file: legs, hands, heads, before they stand in a scene
+    os.makedirs('out', exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp: err = stills(0, [int(x) for x in frames.split(',')], tmp+'/s', scale, entry, comp); f = sorted(glob.glob(tmp+'/s/*.jpeg'), key=lambda p: int(p[:-5].split('-')[-1])); print(*err, D+'/'+sheet(f, [p[:-5].split('-')[-1] for p in f], 'out/fig.jpg', int(cols), 1920//int(cols)))
+
+def moves(n, *files):                                                                    # time constants of the drawing files that are not cues: most missing sounds are found here
+    Q = J(f'ch{n}.cues.json'); T = J(f'ch{n}.json')['lines']; word = lambda x: x['w'].lower().strip('.,?!:;').replace('\u2019', "'")
+    class O(dict): __getattr__ = dict.__getitem__
+    def say(l, w, k=0): c = [x for x in T[l]['words'] if word(x) == w.lower()]; return (c[k] if len(c) > k else T[l]['words'][0])['s']
+    for f in files or sorted(glob.glob(f'ch{n}-[a-z].tsx')):
+        E = {'say': say, 'from_': lambda l: T[l]['words'][0]['s'], 'to': lambda l: T[l]['words'][-1]['e'], **{k: O(v) if isinstance(v, dict) else v for k, v in Q.items()}}; o = []
+        for m in re.finditer(r'(?:const|,)\s*([A-Z][A-Z0-9]*)\s*(?::[^=;]{0,40})?=\s*(\[[^\[\]=>]{1,160}\]|[A-Z][A-Za-z0-9.]*\s*[-+]\s*[\d.]+|-?[\d.]+)\s*(?=[,\n;])', open(f).read()):
+            try: v = E[m[1]] = eval(m[2].replace('from(', 'from_('), {'__builtins__': {}}, E)
+            except Exception: continue
+            v = v if isinstance(v, (list, tuple)) else [v]
+            if all(isinstance(x, (int, float)) for x in v) and any(abs(x-round(x)) > 1e-6 for x in v) and max(map(abs, v)) <= J(f'ch{n}.json')['end']: o.append(f'{m[1]} '+'-'.join(f'{x:.2f}' for x in v))
+        print(f, '|', ', '.join(o))
+
+def levels(n, *named):                                                                   # does the sound that matters stand out at its moment?
+    import numpy as np
+    r = 12000; x = np.frombuffer(ff('-i', f'audio/ch{n}.wav', '-ac', 1, '-ar', r, '-f', 'f32le', '-'), 'f4'); k = r//20; e = 10*np.log10((x[:len(x)//k*k].reshape(-1, k)**2).mean(1)+1e-9)
+    for q in named: a, t = q.split('='); i = int(float(t)*20); hi = e[max(0, i-3):i+10].max(); bg = np.median(e[max(0, i-24):max(1, i-4)]); print(f'{a:>12} {float(t):7.2f} s  {hi:6.1f} dB, stands out {max(-99, hi-bg):5.1f}'+('   !! hardly to be heard' if hi-bg < 1 and hi < -18 else ''))
+    print('almost silent at', [i/2 for i in range(len(e)//10) if np.median(e[i*10:i*10+10]) < -62])
 
 def test(n, *parts):                                                                      # the whole chapter, or only the seconds that were changed: test 5 53-62 80-82
     from PIL import Image
@@ -169,4 +196,4 @@ def finish(n):
     sec = float(V['duration']); head = f'CHAPTER {n}: {end:.1f} s, starts at {int(start/24//60)}:{start/24%60:04.1f} | film {int(sec//60)}:{sec%60:04.1f}, {os.path.getsize(film)/1e6:.0f} MB | took {(time.time()-T0)/60:.1f} min'; txt = '\n'.join([head]+sorted(rep, key=lambda r: '!-o'.index(r[0]))+[f'film  {D}/{film}', f'sheet {D}/{O}/sheet.jpg']); open(f'{O}/report.txt', 'w').write(txt); print(txt); sys.exit(any(r[0] == '!' for r in rep))
 
 def save(notes=None): notes and print(run('node', '../../scripts/studio.js', 'push', os.path.join(ROOT, 'studio', os.path.basename(notes))).strip().splitlines()[-1]); print(run('node', '../../scripts/studio.js', 'save-story', STORY).strip().splitlines()[-1])
-{'brief': brief, 'voice': voice, 'new': begin, 'cues': cues, 'hits': hits, 'look': look, 'test': test, 'strip': strip, 'finish': finish, 'save': save}[av[0]](*av[1:])
+{'brief': brief, 'voice': voice, 'new': begin, 'cues': cues, 'hits': hits, 'look': look, 'fig': fig, 'moves': moves, 'levels': levels, 'test': test, 'strip': strip, 'finish': finish, 'save': save}[av[0]](*av[1:])

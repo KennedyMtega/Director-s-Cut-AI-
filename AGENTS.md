@@ -19,10 +19,11 @@ Nothing from the knowledge base, no unreleased story and no voice recording may 
 
 Kennedy pays for every token. Quality stays professional; the routine around it is done by scripts, not by a model.
 
-- Story films: `python3 solitude-autopilot/scripts/film.py brief | voice | new | hits | cues | look | test | strip | finish | save`
+- Story films: `python3 solitude-autopilot/scripts/film.py brief | voice | new | hits | cues | look | fig | moves | levels | test | strip | finish | save`
   (the top of the file explains each). Start a chapter with `brief`, never by reading the files. `test` and `strip` find the
   faults in two minutes, before `finish` does the sound, the long rendering, every quality check and the joining.
 - Quote and voice Reels: the other scripts in `solitude-autopilot/scripts`; posting runs by itself in Supabase.
+- "Is everything still there, does it keep running?": `node solitude-autopilot/scripts/check-queue.js`, one short report on waiting, held and posted Reels and the timers.
 - Start a long job once in the background, and read its report when it is done. Never ask in between how far it is.
 - Work only on what a report marks with `!!`. Never skip its checks: they are the quality standard.
 - One sheet of pictures instead of many single ones, one script instead of many commands, short replies.
