@@ -26,7 +26,8 @@ const MODELS = (process.env.VOICE_MODELS || 'eleven_v4,eleven_v3').split(',')
 const POST_HOUR_UTC = 15 // 18:00 EAT
 const SERIES = { hotuba: ['HOTUBA', 'SPEECH'], hadithi: ['HADITHI', 'STORY'], methali: ['METHALI', 'PROVERB'], barua: ['BARUA', 'LETTER'] }
 const TAGS = { hotuba: ['#hotuba', '#speech'], hadithi: ['#hadithi', '#storytime'], methali: ['#methali', '#proverbs'], barua: ['#barua', '#selflove'] }
-const MUSIC = fs.readdirSync(path.join(PUBLIC_DIR, 'music')).filter((f) => f.endsWith('.mp3')).sort()
+// The original A1–E3 set only: the k-*.mp3 tracks each belong to one quote (data/music.json).
+const MUSIC = fs.readdirSync(path.join(PUBLIC_DIR, 'music')).filter((f) => /^[A-E]\d\.mp3$/.test(f)).sort()
 const argv = process.argv.slice(2)
 const LIMIT = Number(argv[argv.indexOf('--limit') + 1]) || 99
 const DRY = argv.includes('--dry')
@@ -92,13 +93,17 @@ async function tts(text, lang) {
   throw new Error('ElevenLabs: no model produced audio')
 }
 
+// Every caption line must be its own: each piece brings an "ask" line per language in voice.json,
+// and the hashtags rotate by slot, so no two voice Reels share a line or a tag set.
+const VOICE_POOL = { sw: ['sautiyangu', 'kiswahili', 'hamasa', 'maisha', 'tafakari', 'nafsi', 'hekima', 'moyo', 'ujasiri', 'matumaini'], en: ['spokenword', 'voiceover', 'motivation', 'mindset', 'selfgrowth', 'reflection', 'wisdom', 'healing', 'courage', 'hope'] }
 function caption(j) {
-  const [sw, en] = SERIES[j.piece.series]
+  const ask = j.piece[j.lang].ask
+  if (!ask) throw new Error(`"${j.title}" needs an "ask" line in voice.json (one per piece and language)`)
   const first = j.text.split(/(?<=[.!?:])\s/)[0]
   const [twSw, twEn] = TAGS[j.piece.series]
-  return j.lang === 'sw'
-    ? `🎙️ ${j.title}\n\n${first}\n\n${sw[0]}${sw.slice(1).toLowerCase()} kwa sauti yangu. Ihifadhi kwa siku utakayoihitaji.\n\n#SolitudeScript #Kiswahili #hamasa #maisha ${twSw}`
-    : `🎙️ ${j.title}\n\n${first}\n\nA ${en.toLowerCase()} in my own voice. Save it for the day you need it.\n\n#SolitudeScript #motivation #mindset #selfgrowth ${twEn}`
+  const i = j.slot - 1000
+  const tags = [...new Set(['SolitudeScript', j.lang === 'sw' ? twSw.replace('#', '') : twEn.replace('#', ''), VOICE_POOL[j.lang][(i * 3) % 10], VOICE_POOL[j.lang][(i * 7 + 1) % 10]])]
+  return `🎙️ ${j.title}\n\n${first}\n\n${ask}\n\n🎵 Kevin MacLeod (incompetech.com) · CC BY 4.0\n\n${tags.map((t) => `#${t}`).join(' ')}`
 }
 
 async function main() {

@@ -45,3 +45,6 @@ vercel-env-import.txt
 
 # voice-batch.js temporary audio
 solitude-autopilot/public/voice/
+
+# Per-quote music clips: made by solitude-autopilot/scripts/fetch-music.js (not committed)
+solitude-autopilot/public/music/k-*.mp3
